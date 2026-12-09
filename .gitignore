@@ -1,0 +1,15 @@
+node_modules/
+dist/
+
+# Pliki konfiguracyjne
+.env
+.env.*
+!.env.example
+
+# Ustawienia PyCharm
+.idea/
+
+# Pliki lokalne i systemowe
+.DS_Store
+*.local
+*.log

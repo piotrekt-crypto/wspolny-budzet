@@ -1,0 +1,91 @@
+/* Additive UI layer; keep existing styles.css. */
+:root { --bu-bg:#f3f6f5; --bu-panel:#fff; --bu-text:#172b25; --bu-muted:#52665e; --bu-border:#dce5df; --bu-accent:#176c50; --bu-balance-bg:#e1f2e9; --bu-balance-text:#174b36; --bu-balance-muted:#38634f; color-scheme:light; }
+:root[data-budget-theme="dark"] { --bu-bg:#101a17; --bu-panel:#192823; --bu-text:#edf5ef; --bu-muted:#b2c7bd; --bu-border:#344a40; --bu-accent:#24795d; --bu-balance-bg:#153e34; --bu-balance-text:#fff; --bu-balance-muted:#c6e4d7; color-scheme:dark; }
+@media(prefers-color-scheme:dark){ :root:not([data-budget-theme]), :root[data-budget-theme="system"] { --bu-bg:#101a17; --bu-panel:#192823; --bu-text:#edf5ef; --bu-muted:#b2c7bd; --bu-border:#344a40; --bu-accent:#24795d; --bu-balance-bg:#153e34; --bu-balance-text:#fff; --bu-balance-muted:#c6e4d7; color-scheme:dark; } }
+html body, .app-shell .main-content, .center { background:var(--bu-bg); color:var(--bu-text); }
+.app-shell .panel,.app-shell .summary-card,.app-shell .sidebar,.app-shell .modal,.center .auth-card,.app-shell .topbar { background:var(--bu-panel); color:var(--bu-text); border-color:var(--bu-border); }
+.app-shell .muted,.app-shell small,.app-shell .eyebrow,.center .muted,.app-shell .summary-card span,.app-shell .panel-heading p { color:var(--bu-muted); }
+.app-shell .summary-card.highlight { background:var(--bu-balance-bg); color:var(--bu-balance-text); }
+.app-shell .summary-card.highlight span,.app-shell .summary-card.highlight small { color:var(--bu-balance-muted); }
+.app-shell .primary,.center .primary { background:var(--bu-accent); color:#fff; }
+.app-shell input,.app-shell select,.center input,.center select { background:var(--bu-panel); color:var(--bu-text); border-color:var(--bu-border); min-width:0; max-width:100%; }
+.app-shell .nav-item,.app-shell .icon-btn,.app-shell .text-button { color:var(--bu-text); }
+.app-shell .nav-item.active,.app-shell .segmented .selected { background:var(--bu-accent); color:#fff; }
+.app-shell .segmented,.app-shell .transaction-icon,.app-shell .user-chip { background:var(--bu-bg); color:var(--bu-text); }
+.app-shell .transaction { border-color:var(--bu-border); }
+.app-shell .recharts-text { fill:var(--bu-muted); }
+.app-shell .recharts-default-tooltip { background:var(--bu-panel)!important; color:var(--bu-text)!important; border-color:var(--bu-border)!important; }
+.theme-picker { max-width:340px; margin:16px 0 24px; }
+.budget-mobile-nav { display:none; }
+.budget-toast { position:fixed; right:20px; bottom:20px; z-index:1000; display:flex; gap:16px; align-items:center; padding:12px 16px; border-radius:12px; background:#153e34; color:white; box-shadow:0 6px 24px #0003; max-width:calc(100vw - 32px); }
+.budget-toast button { color:white; background:transparent; border:0; font-size:22px; cursor:pointer; }
+@media(max-width:760px){
+ .app-shell { display:block; min-width:0; }
+ .app-shell .main-content { margin:0; width:100%; min-width:0; padding:12px 12px calc(92px + env(safe-area-inset-bottom)); box-sizing:border-box; }
+ .app-shell .sidebar { position:fixed; inset:0 auto 0 0; width:min(300px,85vw); z-index:110; transform:translateX(-105%); visibility:hidden; overflow-y:auto; }
+ .app-shell .sidebar.open { transform:translateX(0); visibility:visible; }
+ .app-shell .scrim { position:fixed; inset:0; z-index:109; background:#0007; }
+ .app-shell .topbar { position:static; padding:12px; gap:8px; }
+ .app-shell .top-actions,.app-shell .menu-toggle { display:none; }
+ .app-shell .summary-grid,.app-shell .content-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
+ .app-shell .panel,.app-shell .summary-card { min-width:0; padding:14px; }
+ .app-shell .welcome,.app-shell .panel-heading { flex-wrap:wrap; gap:10px; }
+ .app-shell .transaction { flex-wrap:wrap; gap:8px; }
+ .app-shell .transaction-info { min-width:0; overflow-wrap:anywhere; flex:1 1 100px; }
+ .app-shell .stats-row { display:flex; flex-wrap:wrap; gap:10px; }
+ .app-shell .stats-row > div { flex:1 1 100px; min-width:0; }
+ .app-shell input,.app-shell select,.center input { font-size:16px; }
+ .app-shell button { min-height:40px; }
+ .app-shell .modal-backdrop { z-index:200; padding:12px; overflow-y:auto; }
+ .app-shell .modal { max-height:calc(100dvh - 24px); overflow-y:auto; width:100%; box-sizing:border-box; }
+ .budget-mobile-nav { position:fixed; inset:auto 0 0; z-index:100; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:8px 4px calc(8px + env(safe-area-inset-bottom)); background:var(--bu-panel); border-top:1px solid var(--bu-border); }
+ .budget-mobile-nav button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; background:none; border:0; color:var(--bu-muted); font-size:10px; padding:3px 0; cursor:pointer; }
+ .budget-mobile-nav button.active { color:var(--bu-text); font-weight:700; }
+ .budget-mobile-nav .quick-add svg { background:var(--bu-accent); color:white; border-radius:50%; padding:7px; box-sizing:content-box; }
+ .budget-toast { bottom:calc(86px + env(safe-area-inset-bottom)); right:12px; }
+}
+
+/* Theme-aware recurring bills and statistics tiles. */
+.app-shell .panel .stats-row > div {
+  background: var(--bu-bg);
+  color: var(--bu-text);
+  border-color: var(--bu-border);
+}
+.app-shell .panel .stats-row > div > span {
+  color: var(--bu-muted);
+}
+.app-shell .panel .stats-row > div > strong {
+  color: var(--bu-text);
+}
+
+/* 8A.2: responsive monetary summaries, including dashboard and bills tab. */
+.app-shell .summary-card.highlight strong { color:var(--bu-balance-text); }
+.app-shell .summary-grid > .summary-card { min-width:0; box-sizing:border-box; }
+.app-shell .summary-card strong { max-width:100%; white-space:normal; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.app-shell .panel .stats-row {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%, 180px),1fr));
+  gap:10px;
+  min-width:0;
+  width:100%;
+  box-sizing:border-box;
+}
+.app-shell .panel .stats-row > div {
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+  padding:12px;
+}
+.app-shell .panel .stats-row > div > span,
+.app-shell .panel .stats-row > div > strong {
+  display:block;
+  min-width:0;
+  max-width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.app-shell .panel .stats-row > div > strong {
+  font-size:clamp(1rem, 2.2vw, 1.35rem);
+  line-height:1.3;
+  font-variant-numeric:tabular-nums;
+}
