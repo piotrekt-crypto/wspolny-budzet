@@ -1,7 +1,7 @@
 import "./mobile-ui.css";
 import { useEffect, useMemo, useState, useRef } from "react";
 import type { FormEvent } from "react";
-import { BarChart3, CalendarDays, ChartNoAxesCombined, CircleHelp, LayoutDashboard, LogOut, Menu, Plus, Settings, Wallet, X } from "lucide-react";
+import { BarChart3, CalendarDays, ChartNoAxesCombined, CircleHelp, LayoutDashboard, LogOut, Menu, PiggyBank, Plus, Settings, Wallet, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie, Cell, LineChart, Line, Legend } from "recharts";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
@@ -120,7 +120,7 @@ export default function App() {
     }
     function schedule(){ if(!active)return; clearTimeout(timer); timer=setTimeout(()=>void refresh(),350); }
     let channel=client.channel("budget-sync-"+hid);
-    for(const table of ["transactions","categories","budget_limits","recurring_bills"]) {
+    for(const table of ["transactions","categories","budget_limits","recurring_bills","savings_accounts","savings_movements"]) {
       channel=channel.on("postgres_changes",{event:"INSERT",schema:"public",table,filter:"household_id=eq."+hid},schedule)
         .on("postgres_changes",{event:"UPDATE",schema:"public",table,filter:"household_id=eq."+hid},schedule)
         .on("postgres_changes",{event:"DELETE",schema:"public",table},schedule);
@@ -311,10 +311,29 @@ export default function App() {
     if (error) setMessage(polishError(error.message)); else { await loadData(householdId); setToast("Usunięto transakcję."); }    } catch { setMessage("Błąd połączenia."); } finally {writeLock.current=false;setBusy(false);}
   }
 
+  const [savingsSnapshot,setSavingsSnapshot]=useState<{key:string;accounts:SavingsAccount[];movements:SavingsMovement[]}|null>(null);
+  const savingsKey=householdId&&session?.user?.id?householdId+":"+session.user.id:"";
+  useEffect(()=>{
+    let active=true;
+    if(!householdId||!savingsKey||recovering||!supabase)return;
+    const db=supabase,hid=householdId;
+    async function load(){
+      try {
+        const accounts:SavingsAccount[]=[], movements:SavingsMovement[]=[];
+        for(let offset=0;;offset+=500){const r=await db.from("savings_accounts").select("id,name,initial_balance_grosz,opening_date,is_active").eq("household_id",hid).order("id").range(offset,offset+499);if(r.error)throw r.error;accounts.push(...(r.data??[]) as SavingsAccount[]);if((r.data??[]).length<500)break;}
+        for(let offset=0;;offset+=500){const r=await db.from("savings_movements").select("id,savings_account_id,created_by,kind,amount_grosz,movement_date,description").eq("household_id",hid).order("id").range(offset,offset+499);if(r.error)throw r.error;movements.push(...(r.data??[]) as SavingsMovement[]);if((r.data??[]).length<500)break;}
+        if(active)setSavingsSnapshot({key:savingsKey,accounts,movements});
+      }catch{if(active)setSavingsSnapshot(null);}
+    }
+    void load();return()=>{active=false;};
+  },[householdId,savingsKey,billRevision,recovering,tab]);
+  const savingsData=savingsSnapshot?.key===savingsKey?savingsSnapshot:null;
   const [currentMonth,setDashboardMonth] = useState(() => localDate().slice(0,7));
   const monthTx = transactions.filter(t => t.transaction_date.startsWith(currentMonth));
   const expenses = monthTx.filter(t => t.kind === "expense").reduce((s,t) => s+t.amount_grosz, 0);
   const income = monthTx.filter(t => t.kind === "income").reduce((s,t) => s+t.amount_grosz, 0);
+  const monthlySaved=savingsData?savingsNet(savingsData.movements.filter(m=>m.movement_date.startsWith(currentMonth))):null;
+  const totalSaved=savingsData?savingsData.accounts.reduce((n,a)=>n+Number(a.initial_balance_grosz),0)+savingsNet(savingsData.movements):null;
   const categoryTotals = useMemo(() => categories.filter(c => c.kind === "expense").map(c => ({
     name: c.name, amount: monthTx.filter(t => t.kind === "expense" && t.category_id === c.id).reduce((s,t)=>s+t.amount_grosz,0)/100
   })).filter(c => c.amount > 0).sort((a,b)=>b.amount-a.amount).slice(0,6), [categories, transactions, currentMonth]);
@@ -325,7 +344,7 @@ export default function App() {
   const effectiveLimit = (cid: string | null) => limits.find(l=>l.category_id===cid && l.period===limitMonth) ?? limits.find(l=>l.category_id===cid && l.period==="default");
   const limitExpenses = transactions.filter(t=>t.kind==="expense" && t.transaction_date.startsWith(limitMonth));
   const limitRows = [{id:null as string|null,name:"Budżet miesięczny"},...categories.filter(c=>c.kind==="expense").map(c=>({id:c.id,name:c.name}))].map(c=>({...c,limit:effectiveLimit(c.id),spent:limitExpenses.filter(t=>c.id===null||t.category_id===c.id).reduce((a,t)=>a+t.amount_grosz,0)}));
-  const nav = [{ label:"Pulpit", icon:LayoutDashboard },{ label:"Transakcje", icon:Wallet },{ label:"Limity", icon:Wallet },{ label:"Statystyki", icon:ChartNoAxesCombined },{ label:"Stałe opłaty", icon:CalendarDays },{ label:"Ustawienia", icon:Settings }];
+  const nav = [{ label:"Pulpit", icon:LayoutDashboard },{ label:"Transakcje", icon:Wallet },{ label:"Oszczędności", icon:PiggyBank },{ label:"Limity", icon:Wallet },{ label:"Statystyki", icon:ChartNoAxesCombined },{ label:"Stałe opłaty", icon:CalendarDays },{ label:"Ustawienia", icon:Settings }];
 
   if (!isSupabaseConfigured) return <main className="center"><section className="auth-card"><h1>Domowy Budżet</h1><p>Brakuje konfiguracji Supabase. Skopiuj <code>.env.example</code> do <code>.env</code> i uzupełnij dane projektu.</p></section></main>;
   if (!authReady) return <main className="center"><p role="status">Sprawdzanie sesji…</p></main>;
@@ -355,7 +374,7 @@ export default function App() {
       {busy&&<p role="status" className="muted">Trwa operacja…</p>}
       {message&&<div className="notice global-notice" role="alert">{message}<button onClick={()=>setMessage("")}>×</button></div>}
       {tab==="Pulpit"&&<><section className="welcome"><div><h1>Dzień dobry!</h1><p>Oto podsumowanie Waszych finansów w wybranym miesiącu.</p></div><label>Miesiąc<input type="month" value={currentMonth} onChange={e=>{if(e.target.value)setDashboardMonth(e.target.value)}}/></label></section>
-        <section className="summary-grid"><article className="summary-card"><span>Przychody</span><strong>{money(income)}</strong><small>W wybranym miesiącu</small></article><article className="summary-card"><span>Wydatki</span><strong>{money(expenses)}</strong><small>W wybranym miesiącu</small></article><article className="summary-card highlight"><span>Bilans</span><strong>{money(income-expenses)}</strong><small>Przychody minus wydatki</small></article></section>
+        <section className="summary-grid savings-dashboard"><article className="summary-card"><span>Przychody</span><strong>{money(income)}</strong><small>W wybranym miesiącu</small></article><article className="summary-card"><span>Wydatki</span><strong>{money(expenses)}</strong><small>Bez przelewów na oszczędności</small></article><article className="summary-card"><span>Odłożono netto</span><strong>{monthlySaved===null?"—":money(monthlySaved)}</strong><small>Wpłaty minus wypłaty</small></article><article className="summary-card highlight"><span>Dostępny budżet</span><strong>{monthlySaved===null?"—":money(income-expenses-monthlySaved)}</strong><small>Przychody minus wydatki i oszczędności netto</small></article><article className="summary-card savings-total"><span>Łączne oszczędności</span><strong>{totalSaved===null?"—":money(totalSaved)}</strong><small>Aktualne saldo wszystkich kont, także archiwalnych</small><button className="text-button" onClick={()=>setTab("Oszczędności")}>Zobacz oszczędności</button></article></section>{!savingsData&&<p className="muted">Dane oszczędności niedostępne lub w trakcie pobierania.</p>}
         <BillsPanel key={householdId+"-summary-"+currentMonth} initialMonth={currentMonth} hid={householdId} categories={categories} transactions={transactions} revision={billRevision} refresh={async()=>{await loadData(householdId);setBillRevision(v=>v+1)}} summary onOpen={()=>setTab("Stałe opłaty")}/>
         <section className="panel" style={{marginBottom:16}}><div className="panel-heading"><h3>Limity budżetowe</h3><button className="primary" onClick={()=>{setLimitMonth(currentMonth);setTab("Limity")}}>Zarządzaj</button></div>{limitsReady?<LimitOverview rows={limitRowsFor(currentMonth,limits,categories,transactions)}/>:<p className="muted">Limity niedostępne – sprawdź połączenie z bazą.</p>}</section>
         <section className="content-grid"><article className="panel chart-panel"><div className="panel-heading"><div><h3>Wydatki według kategorii</h3><p>Podział w wybranym miesiącu</p></div><BarChart3/></div>{categoryTotals.length?<div className="chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categoryTotals} margin={{top:10,right:8,left:0,bottom:0}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={(v:any)=>money(Number(v)*100)}/><Bar dataKey="amount" fill="#6c8cff" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer></div>:<div className="empty">Dodaj pierwsze wydatki, aby zobaczyć wykres.</div>}</article>
@@ -373,6 +392,7 @@ export default function App() {
         <div style={{display:"flex",flexWrap:"wrap",gap:16,marginBottom:16}}><span>Przychody: <strong>{money(filteredIncome)}</strong></span><span>Wydatki: <strong>{money(filteredExpense)}</strong></span><span>Bilans: <strong>{money(filteredIncome-filteredExpense)}</strong></span></div>
         <p className="muted">Liczba pasujących wpisów: {filtered.length}</p><TransactionList authors={authors} ownId={session.user.id} items={filtered} categories={categories} onDelete={deleteTransaction} onEdit={openEdit}/>
       </section>}
+      {tab==="Oszczędności"&&<SavingsAccounts key={householdId+session.user.id} hid={householdId} revision={billRevision} notify={setToast} authors={authors} ownId={session.user.id}/>}
       {tab==="Limity"&&<section className="panel">
         <h3>Limity budżetowe</h3>
         <label>Miesiąc<input type="month" required value={limitMonth} onChange={e=>{if(e.target.value){setLimitMonth(e.target.value);setLimitAmount("")}}}/></label>
@@ -386,7 +406,7 @@ export default function App() {
           {selectedLimit&&<button type="button" disabled={limitBusy} onClick={e=>void saveLimit(e,true)}>Usuń ustawienie</button>}
         </form></>:<p className="muted">Nie udało się załadować limitów.</p>}
       </section>}
-      {tab==="Statystyki"&&<Statistics transactions={transactions} categories={categories}/>}
+      {tab==="Statystyki"&&<Statistics transactions={transactions} categories={categories} savings={savingsData?.movements??null}/>}
       {tab==="Stałe opłaty"&&<BillsPanel key={householdId} hid={householdId} categories={categories} transactions={transactions} revision={billRevision} refresh={async()=>{await loadData(householdId);setBillRevision(v=>v+1)}}/>}
       {tab==="Ustawienia"&&<section className="panel">
         <h3>Ustawienia</h3><InvitePanel key={householdId} hid={householdId} onJoined={loadHousehold}/>
@@ -493,7 +513,7 @@ function monthEnd(month:string) {
 function totals(rows:Tx[]) {
   return rows.reduce((a,t)=>{a[t.kind]+=Number(t.amount_grosz);return a;},{income:0,expense:0});
 }
-function Statistics({transactions,categories}:{transactions:Tx[];categories:Category[]}) {
+function Statistics({transactions,categories,savings}:{transactions:Tx[];categories:Category[];savings:SavingsMovement[]|null}) {
   const now=localDate().slice(0,7);
   const [period,setPeriod]=useState("6");
   const [anchor,setAnchor]=useState(now);
@@ -504,6 +524,8 @@ function Statistics({transactions,categories}:{transactions:Tx[];categories:Cate
   const valid=!!start&&!!end&&start<=end;
   const rows=valid?transactions.filter(t=>t.transaction_date>=start&&t.transaction_date<=end):[];
   const sum=totals(rows);
+  const savingRows=savings?.filter(m=>valid&&m.movement_date>=start&&m.movement_date<=end)??[];
+  const saved=savingsNet(savingRows);
   const months:string[]=[];
   if(valid) for(let m=start.slice(0,7);m<=end.slice(0,7)&&months.length<1200;m=monthShift(m,1)) months.push(m);
   const trend=months.map(m=>{const t=totals(rows.filter(r=>r.transaction_date.startsWith(m)));return {month:m,Przychody:t.income/100,Wydatki:t.expense/100,Bilans:(t.income-t.expense)/100};});
@@ -529,7 +551,8 @@ function Statistics({transactions,categories}:{transactions:Tx[];categories:Cate
       <div style={{display:"flex",flexWrap:"wrap",gap:12}}><label>Okres<select value={period} onChange={e=>setPeriod(e.target.value)}><option value="1">Miesiąc</option><option value="3">3 miesiące</option><option value="6">6 miesięcy</option><option value="12">12 miesięcy</option><option value="custom">Własny zakres</option></select></label>
       {period==="custom"?<><label>Od<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Do<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></>:<label>Miesiąc końcowy<input type="month" value={anchor} onChange={e=>{if(e.target.value)setAnchor(e.target.value)}}/></label>}</div>
       <p className="muted">{valid?`${start} – ${end} · ${rows.length} transakcji`:"Wybierz prawidłowy zakres dat."}</p></section>
-    {valid&&<><section className="summary-grid">{[["Przychody",money(sum.income)],["Wydatki",money(sum.expense)],["Bilans",money(sum.income-sum.expense)],["Średnie wydatki / miesiąc",money(sum.expense/Math.max(1,months.length))],["Pozostało z przychodów",sum.income>0?percent(100*(sum.income-sum.expense)/sum.income):"—"]].map(([label,value])=><article className="summary-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}</section>
+    {valid&&<><section className="summary-grid">{[["Przychody",money(sum.income)],["Wydatki",money(sum.expense)],["Bilans przed oszczędnościami",money(sum.income-sum.expense)],["Średnie wydatki / miesiąc",money(sum.expense/Math.max(1,months.length))],["Pozostało z przychodów",sum.income>0?percent(100*(sum.income-sum.expense)/sum.income):"—"]].map(([label,value])=><article className="summary-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}</section>
+    <section className="panel"><h3>Oszczędności w wybranym okresie</h3>{savings===null?<p className="muted">Dane oszczędności niedostępne.</p>:<div className="stats-row"><div><span>Wpłaty</span><strong>{money(savingRows.filter(m=>m.kind==="deposit").reduce((n,m)=>n+Number(m.amount_grosz),0))}</strong></div><div><span>Wypłaty</span><strong>{money(savingRows.filter(m=>m.kind==="withdrawal").reduce((n,m)=>n+Number(m.amount_grosz),0))}</strong></div><div><span>Odłożono netto</span><strong>{money(saved)}</strong></div><div><span>Dostępny budżet</span><strong>{money(sum.income-sum.expense-saved)}</strong></div></div>}</section>
     <p className="muted">Średnia obejmuje wszystkie miesiące zakresu, także niepełne i bez transakcji.</p>
     {!rows.length?<section className="panel"><p>Brak transakcji w wybranym okresie.</p></section>:<>
     <section className="panel"><h3>Przychody i wydatki</h3><div style={{height:300,minWidth:0}}><ResponsiveContainer width="100%" height="100%"><BarChart data={trend}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={chartMoney}/><Legend/><Bar dataKey="Przychody" fill="#16a34a"/><Bar dataKey="Wydatki" fill="#6c8cff"/></BarChart></ResponsiveContainer></div></section>
@@ -561,4 +584,94 @@ function InvitePanel({hid,onJoined}:{hid?:string;onJoined:()=>Promise<void>}) {
  {!hid&&inv.length===0&&<p className="muted">Brak aktywnych zaproszeń dla potwierdzonego adresu e-mail.</p>}
  {inv.map(i=><div key={i.id} style={{marginTop:12}}><strong>{i.household_name}</strong><p>{i.email} · ważne do {new Date(i.expires_at).toLocaleString("pl-PL")}</p>{i.can_revoke?<button disabled={working} onClick={()=>void run(async()=>{if(!supabase)return;const r=await supabase.rpc("revoke_household_invitation",{p_id:i.id});if(r.error)throw r.error;await refresh();})}>Anuluj zaproszenie</button>:!hid&&<button className="primary" disabled={working} onClick={()=>void run(async()=>{if(!supabase)return;const r=await supabase.rpc("accept_household_invitation",{p_id:i.id});if(r.error)throw r.error;await onJoined();})}>Dołącz</button>}</div>)}
  <button type="button" disabled={working} onClick={()=>void run(refresh)}>Odśwież</button>{!hid&&<button type="button" onClick={()=>supabase?.auth.signOut()}>Wyloguj</button>}{msg&&<p role="status">{msg}</p>}</section>;
+}
+
+
+function savingsNet(rows:SavingsMovement[]){return rows.reduce((n,m)=>n+(m.kind==="deposit"?1:-1)*Number(m.amount_grosz),0);}
+type SavingsAccount = {id:string; name:string; initial_balance_grosz:number; opening_date:string; is_active:boolean};
+type SavingsMovement = {id:string; savings_account_id:string; created_by:string; kind:"deposit"|"withdrawal"; amount_grosz:number; movement_date:string; description:string|null};
+function SavingsAccounts({hid,revision,notify,authors,ownId}:{hid:string;revision:number;notify:(message:string)=>void;authors:Record<string,string>;ownId:string}) {
+  const [movements,setMovements]=useState<SavingsMovement[]>([]);
+  const [movementForm,setMovementForm]=useState(false), [movementEdit,setMovementEdit]=useState<SavingsMovement|null>(null);
+  const [accountId,setAccountId]=useState(""), [direction,setDirection]=useState<"deposit"|"withdrawal">("deposit"), [movementAmount,setMovementAmount]=useState(""), [movementDate,setMovementDate]=useState(localDate()), [movementDescription,setMovementDescription]=useState("");
+  const [filterAccount,setFilterAccount]=useState(""), [filterMonth,setFilterMonth]=useState(""), [filterDirection,setFilterDirection]=useState("all");
+  function balance(a:SavingsAccount, exclude?:string){return Number(a.initial_balance_grosz)+movements.filter(m=>m.savings_account_id===a.id&&m.id!==exclude).reduce((sum,m)=>sum+(m.kind==="deposit"?1:-1)*Number(m.amount_grosz),0);}
+  function openMovement(a: SavingsAccount,m: SavingsMovement|null=null){setForm(false);setMovementEdit(m);setAccountId(a.id);setDirection(m?.kind??"deposit");setMovementAmount(m?(Number(m.amount_grosz)/100).toFixed(2).replace(".",","):"");setMovementDate(m?.movement_date??localDate());setMovementDescription(m?.description??"");setError("");setMovementForm(true);}
+  async function saveMovement(e:FormEvent){
+    e.preventDefault();if(!supabase||!ready||lock.current)return;
+    const a=accounts.find(a=>a.id===accountId), raw=movementAmount.trim().replace(",","."), cents=Math.round(Number(raw)*100);
+    if(!a||(!a.is_active&&movementEdit?.savings_account_id!==a.id)||!/^\d+(\.\d{1,2})?$/.test(raw)||!Number.isSafeInteger(cents)||cents<=0||!movementDate||movementDate<a.opening_date||movementDate>localDate()){setError("Wybierz konto, dodatnią kwotę i datę od dnia salda początkowego do dziś.");return;}
+    const db=supabase, values={savings_account_id:a.id,kind:direction,amount_grosz:cents,movement_date:movementDate,description:movementDescription.trim()||null};
+    await run(()=>movementEdit?db.from("savings_movements").update(values).eq("id",movementEdit.id).eq("household_id",hid).select("id").single():db.from("savings_movements").insert({...values,household_id:hid,created_by:ownId}).select("id").single(),"Zapisano operację.");
+  }
+  function removeMovement(m:SavingsMovement){if(!supabase||!ready||!confirm("Usunąć operację oszczędnościową?"))return;const db=supabase;void run(()=>db.from("savings_movements").delete().eq("id",m.id).eq("household_id",hid).select("id").single(),"Usunięto operację.");}
+
+  const [accounts,setAccounts]=useState<SavingsAccount[]>([]);
+  const [ready,setReady]=useState(false), [error,setError]=useState("");
+  const [busy,setBusy]=useState(false), [reload,setReload]=useState(0);
+  const [editing,setEditing]=useState<SavingsAccount|null>(null);
+  const [form,setForm]=useState(false), [archived,setArchived]=useState(false);
+  const [name,setName]=useState(""), [amount,setAmount]=useState("0"), [opening,setOpening]=useState(localDate());
+  const lock=useRef(false);
+  useEffect(()=>{
+    let active=true;
+    async function load(){
+      if(!supabase)return;
+      try {
+        const rows:SavingsAccount[]=[];
+        for(let offset=0;;offset+=500){
+          const {data,error}=await supabase.from("savings_accounts").select("id,name,initial_balance_grosz,opening_date,is_active").eq("household_id",hid).order("name").order("id").range(offset,offset+499);
+          if(error)throw error;
+          rows.push(...(data??[]) as SavingsAccount[]);
+          if(!data||data.length<500)break;
+        }
+        const ops:SavingsMovement[]=[];
+        for(let offset=0;;offset+=500){
+          const {data,error}=await supabase.from("savings_movements").select("id,savings_account_id,created_by,kind,amount_grosz,movement_date,description").eq("household_id",hid).order("movement_date",{ascending:false}).order("id").range(offset,offset+499);
+          if(error)throw error;ops.push(...(data??[]) as SavingsMovement[]);if(!data||data.length<500)break;
+        }
+        if(active){setAccounts(rows);setMovements(ops);setReady(true);}
+      }catch{if(active){setReady(false);setError("Nie udało się pobrać kont oszczędnościowych.");}}
+    }
+    void load();return()=>{active=false;};
+  },[hid,revision,reload]);
+  function open(a: SavingsAccount|null){setMovementForm(false);setEditing(a);setName(a?.name??"");setAmount(a?(a.initial_balance_grosz/100).toFixed(2).replace(".",","):"0");setOpening(a?.opening_date??localDate());setError("");setForm(true);}
+  async function save(e:FormEvent){
+    e.preventDefault();if(!supabase||lock.current||!ready)return;
+    const raw=amount.trim().replace(",","."), cents=Math.round(Number(raw)*100), clean=name.trim();
+    if(!clean||!/^\d+(\.\d{1,2})?$/.test(raw)||!Number.isSafeInteger(cents)||cents<0||!opening||opening>localDate()){setError("Podaj nazwę, poprawną kwotę (do dwóch miejsc po przecinku) i datę nie późniejszą niż dziś.");return;}
+    if(accounts.some(a=>a.id!==editing?.id&&a.name.toLocaleLowerCase("pl")===clean.toLocaleLowerCase("pl"))){setError("Konto o tej nazwie już istnieje.");return;}
+    if(editing&&movements.some(m=>m.savings_account_id===editing.id&&m.movement_date<opening)){setError("Data salda początkowego nie może być późniejsza niż pierwsza operacja.");return;}
+    const db=supabase, values={name:clean,initial_balance_grosz:cents,opening_date:opening};
+    await run(()=>editing?db.from("savings_accounts").update(values).eq("id",editing.id).eq("household_id",hid).select("id").single():db.from("savings_accounts").insert({...values,household_id:hid}).select("id").single(),"Zapisano konto.");
+  }
+  async function run(action:()=>PromiseLike<{error:{message:string}|null}>,message:string){
+    if(lock.current)return;lock.current=true;setBusy(true);setError("");
+    try{const result=await action();if(result.error){setError(polishError(result.error.message));return;}setForm(false);setMovementForm(false);setMovementEdit(null);setEditing(null);setReady(false);setReload(v=>v+1);notify(message);}
+    catch{setError("Błąd połączenia. Sprawdź stan kont przed ponowną próbą.");setReload(v=>v+1);}
+    finally{lock.current=false;setBusy(false);}
+  }
+  function toggle(a:SavingsAccount){if(!supabase||!ready||!confirm(a.is_active?"Zarchiwizować konto? Dane pozostaną zachowane.":"Przywrócić konto?"))return;const db=supabase;void run(()=>db.from("savings_accounts").update({is_active:!a.is_active}).eq("id",a.id).eq("household_id",hid).select("id").single(),a.is_active?"Zarchiwizowano konto.":"Przywrócono konto.");}
+  return <section className="panel savings-panel">
+    <div className="panel-heading"><div><h3>Konta oszczędnościowe</h3><p>Wasze wspólne oszczędności</p></div><button className="primary" disabled={busy||!ready} onClick={()=>open(null)}><Plus size={18}/> Dodaj konto</button></div>
+    <p className="muted">Saldo uwzględnia wpłaty i wypłaty. Ujemne saldo oznacza konieczność sprawdzenia ewidencji.</p>
+    {error&&<p className="notice" role="alert">{error}</p>}
+    {!ready?<><p role="status">Ładowanie kont lub brak dostępu.</p><button disabled={busy} onClick={()=>{setError("");setReload(v=>v+1);}}>Odśwież</button></>:<>
+      <div className="stats-row"><div><span>Łączne aktualne saldo (także archiwalne)</span><strong>{money(accounts.reduce((sum,a)=>sum+balance(a),0))}</strong></div><div><span>Aktywne konta</span><strong>{accounts.filter(a=>a.is_active).length}</strong></div></div>
+      <button className="text-button" onClick={()=>setArchived(v=>!v)}>{archived?"Ukryj archiwalne":"Pokaż archiwalne"} ({accounts.filter(a=>!a.is_active).length})</button>
+      <div className="savings-list">{accounts.filter(a=>a.is_active||archived).map(a=><article className="savings-account" key={a.id}><div className="savings-account-info"><PiggyBank size={24}/><div><strong>{a.name}</strong><small>{a.is_active?"Aktywne":"Archiwalne"} · stan na {new Date(a.opening_date+"T12:00:00").toLocaleDateString("pl-PL")}</small></div></div><div className="savings-amount"><small>Aktualne saldo</small><strong>{money(balance(a))}</strong><small>Początkowe: {money(Number(a.initial_balance_grosz))}</small></div><div className="savings-actions">{a.is_active&&<button className="primary" disabled={busy} onClick={()=>openMovement(a)}>Wpłata / wypłata</button>}<button disabled={busy} onClick={()=>open(a)}>Edytuj</button><button disabled={busy} onClick={()=>toggle(a)}>{a.is_active?"Archiwizuj":"Przywróć"}</button></div></article>)}</div>
+      {!accounts.some(a=>a.is_active||archived)&&<div className="empty">Brak kont do wyświetlenia.</div>}
+    </>}
+    {form&&<form className="savings-form" onSubmit={save}><h3>{editing?"Edytuj konto":"Nowe konto oszczędnościowe"}</h3><label>Nazwa<input required maxLength={80} disabled={busy} value={name} onChange={e=>setName(e.target.value)}/></label><label>Saldo początkowe (PLN)<input required inputMode="decimal" disabled={busy} value={amount} onChange={e=>setAmount(e.target.value)}/></label><label>Data salda początkowego<input required type="date" max={localDate()} disabled={busy} value={opening} onChange={e=>setOpening(e.target.value)}/></label><small>Saldo początkowe nie jest przychodem ani wpłatą w bieżącym miesiącu.</small><button className="primary" disabled={busy||!ready}>{busy?"Zapisywanie…":"Zapisz konto"}</button><button type="button" disabled={busy} onClick={()=>{setForm(false);setError("");}}>Anuluj</button></form>}
+    {movementForm&&<form className="savings-form" onSubmit={saveMovement}><h3>{movementEdit?"Edytuj operację":"Nowa operacja"}</h3>
+      <label>Konto<select required disabled={busy} value={accountId} onChange={e=>setAccountId(e.target.value)}>{accounts.filter(a=>a.is_active||a.id===movementEdit?.savings_account_id).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+      <label>Rodzaj<select disabled={busy} value={direction} onChange={e=>setDirection(e.target.value as "deposit"|"withdrawal")}><option value="deposit">Wpłata</option><option value="withdrawal">Wypłata</option></select></label>
+      <label>Kwota (PLN)<input required inputMode="decimal" disabled={busy} value={movementAmount} onChange={e=>setMovementAmount(e.target.value)}/></label>
+      <label>Data<input required type="date" min={accounts.find(a=>a.id===accountId)?.opening_date} max={localDate()} disabled={busy} value={movementDate} onChange={e=>setMovementDate(e.target.value)}/></label>
+      <label>Opis<input maxLength={300} disabled={busy} value={movementDescription} onChange={e=>setMovementDescription(e.target.value)}/></label>
+      <button className="primary" disabled={busy||!ready}>Zapisz operację</button><button type="button" disabled={busy} onClick={()=>{setMovementForm(false);setError("");}}>Anuluj</button></form>}
+    {ready&&<div className="savings-history"><h3>Historia oszczędności</h3><div className="savings-filters"><label>Konto<select value={filterAccount} onChange={e=>setFilterAccount(e.target.value)}><option value="">Wszystkie</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><label>Miesiąc<input type="month" value={filterMonth} onChange={e=>setFilterMonth(e.target.value)}/></label><label>Rodzaj<select value={filterDirection} onChange={e=>setFilterDirection(e.target.value)}><option value="all">Wszystkie</option><option value="deposit">Wpłaty</option><option value="withdrawal">Wypłaty</option></select></label></div><button className="text-button" onClick={()=>{setFilterAccount("");setFilterMonth("");setFilterDirection("all");}}>Wyczyść filtry</button>
+    {movements.filter(m=>(!filterAccount||m.savings_account_id===filterAccount)&&(!filterMonth||m.movement_date.startsWith(filterMonth))&&(filterDirection==="all"||m.kind===filterDirection)).map(m=>{const a=accounts.find(a=>a.id===m.savings_account_id);return <div className="transaction" key={m.id}><div className="transaction-info"><strong>{m.description||(m.kind==="deposit"?"Wpłata":"Wypłata")}</strong><small>{a?.name} · {m.movement_date}</small><small>Dodał(a): {m.created_by===ownId?"Ty":authors[m.created_by]||"Nieznany użytkownik"}</small></div><strong>{m.kind==="deposit"?"+":"−"}{money(Number(m.amount_grosz))}</strong><button disabled={busy||!a} onClick={()=>{if(a)openMovement(a,m);}}>Edytuj</button><button disabled={busy} onClick={()=>removeMovement(m)}>Usuń</button></div>;})}
+    {!movements.some(m=>(!filterAccount||m.savings_account_id===filterAccount)&&(!filterMonth||m.movement_date.startsWith(filterMonth))&&(filterDirection==="all"||m.kind===filterDirection))&&<p className="muted">Brak operacji do wyświetlenia.</p>}</div>}
+  </section>;
 }

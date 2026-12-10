@@ -89,3 +89,48 @@ html body, .app-shell .main-content, .center { background:var(--bu-bg); color:va
   line-height:1.3;
   font-variant-numeric:tabular-nums;
 }
+
+/* 11A.2: savings accounts */
+.savings-list {display:grid;gap:12px;margin-top:12px;}
+.savings-account {display:flex;flex-wrap:wrap;align-items:center;gap:16px;border:1px solid var(--bu-border);border-radius:12px;padding:14px;min-width:0;}
+.savings-account-info {display:flex;align-items:center;gap:12px;flex:1 1 180px;min-width:0;overflow-wrap:anywhere;}
+.savings-account-info svg {flex-shrink:0;color:var(--bu-accent);}
+.savings-account-info small,.savings-amount small,.savings-amount strong {display:block;}
+.savings-amount {min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
+.savings-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.savings-form {display:grid;gap:12px;max-width:440px;margin-top:24px;padding-top:16px;border-top:1px solid var(--bu-border);}
+@media(max-width:760px){.savings-account-info,.savings-amount,.savings-actions{flex-basis:100%;}.savings-actions button{flex:1;}}
+
+.savings-history{margin-top:24px;}
+.savings-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;margin:12px 0;}
+
+/* 11A.3.1: consistent spacing and savings controls */
+.app-shell .main-content > .topbar {
+  padding: 18px 24px;
+  margin-bottom: 20px;
+  border: 1px solid var(--bu-border);
+  border-radius: 16px;
+  box-sizing: border-box;
+  gap: 16px;
+}
+.app-shell .main-content > .summary-grid { margin-bottom: 20px; }
+.app-shell .main-content > .topbar > div { min-width: 0; }
+.app-shell .savings-actions button:not(.primary) {
+  background: var(--bu-panel);
+  color: var(--bu-text);
+  border: 1px solid var(--bu-border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.app-shell .savings-actions button:not(.primary):hover:not(:disabled) { background: var(--bu-bg); }
+.app-shell .savings-actions button:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width:760px) {
+  .app-shell .main-content > .topbar { padding: 14px 16px; margin-bottom: 14px; gap: 8px; }
+  .app-shell .main-content > .summary-grid { margin-bottom: 14px; }
+}
+
+.app-shell .savings-dashboard { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.app-shell .savings-dashboard .savings-total { grid-column:1 / -1; }
+@media(max-width:760px){.app-shell .savings-dashboard {grid-template-columns:minmax(0,1fr);}}
