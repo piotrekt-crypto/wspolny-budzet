@@ -5,7 +5,7 @@ import { BarChart3, CalendarDays, ChartNoAxesCombined, CircleHelp, LayoutDashboa
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie, Cell, LineChart, Line, Legend } from "recharts";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
-type Tx = { id: string; kind: "expense" | "income"; amount_grosz: number; description: string | null; transaction_date: string; category_id: string | null; created_by: string };
+type Tx = { id: string; kind: "expense" | "income"; amount_grosz: number; description: string | null; transaction_date: string; budget_month: string; category_id: string | null; created_by: string };
 type Category = { id: string; name: string; kind: "expense" | "income"; color: string; icon: string | null };
 type BudgetLimit = { id: string; category_id: string | null; period: string; amount_grosz: number };
 type Bill = {id:string; name:string; amount_grosz:number; category_id:string|null; start_date:string; interval_months:number; end_date:string|null};
@@ -68,6 +68,7 @@ export default function App() {
   const [tab, setTab] = useState("Pulpit");
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [historyBasis,setHistoryBasis]=useState<"actual"|"budget">("actual");
   const [historyMonth, setHistoryMonth] = useState(() => localDate().slice(0,7));
   const [filterKind, setFilterKind] = useState("all");
   const [filterCategory, setFilterCategory] = useState("");
@@ -77,6 +78,13 @@ export default function App() {
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [date, setDate] = useState(localDate());
+  const [budgetMonth,setBudgetMonth]=useState(localDate().slice(0,7));
+  const [manualBudgetMonth,setManualBudgetMonth]=useState(false);
+  function suggestedBudgetMonth(d:string,k:"expense"|"income",id:string) {
+    const name=categories.find(c=>c.id===id)?.name.trim().toLocaleLowerCase("pl") ?? "";
+    return k==="income" && /^(wynagrodzeni[ea]|pensja|wypłata)(\s|$)/.test(name) && /^\d{4}-\d{2}-\d{2}$/.test(d) ? monthShift(d.slice(0,7),1) : d.slice(0,7);
+  }
+  useEffect(()=>{if(showAdd && !manualBudgetMonth) setBudgetMonth(suggestedBudgetMonth(date,kind,categoryId));},[showAdd,manualBudgetMonth,date,kind,categoryId,categories]);
   const [busy, setBusy] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [newPassword, setNewPassword] = useState("");
@@ -159,10 +167,10 @@ export default function App() {
   }
 
   function openAdd() {
-    setEditingId(null); setKind("expense"); setAmount(""); setDescription(""); setCategoryId(""); setDate(localDate()); setShowAdd(true);
+    setEditingId(null); setKind("expense"); setAmount(""); setDescription(""); setCategoryId(""); setDate(localDate()); setBudgetMonth(localDate().slice(0,7)); setManualBudgetMonth(false); setShowAdd(true);
   }
   function openEdit(t: Tx) {
-    setEditingId(t.id); setKind(t.kind); setAmount((t.amount_grosz/100).toFixed(2).replace(".",",")); setDescription(t.description ?? ""); setCategoryId(t.category_id ?? ""); setDate(t.transaction_date); setShowAdd(true);
+    setEditingId(t.id); setKind(t.kind); setAmount((t.amount_grosz/100).toFixed(2).replace(".",",")); setDescription(t.description ?? ""); setCategoryId(t.category_id ?? ""); setDate(t.transaction_date); setBudgetMonth((t.budget_month || t.transaction_date).slice(0,7)); setManualBudgetMonth(true); setShowAdd(true);
   }
   function moveMonth(delta: number) {
     const [y,m] = historyMonth.split("-").map(Number);
@@ -291,10 +299,11 @@ export default function App() {
     if (writeLock.current || !supabase || !session || !householdId) return;
     const parsed = Number(amount.replace(",", "."));
     if (!Number.isFinite(parsed) || parsed <= 0) { setMessage("Wpisz prawidłową kwotę."); return; }
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(budgetMonth)) { setMessage("Wybierz prawidłowy miesiąc budżetowy."); return; }
     writeLock.current=true; setBusy(true);
     try {
     setBusy(true);
-    const values = {kind, amount_grosz: Math.round(parsed * 100), description: description.trim() || null, category_id: categoryId || null, transaction_date: date};
+    const values = {kind, amount_grosz: Math.round(parsed * 100), description: description.trim() || null, category_id: categoryId || null, transaction_date: date, budget_month: budgetMonth+"-01"};
     const { error } = editingId
       ? await supabase.from("transactions").update(values).eq("id",editingId).eq("household_id",householdId).select("id").single()
       : await supabase.from("transactions").insert({...values, household_id:householdId, created_by:session.user.id});
@@ -329,7 +338,7 @@ export default function App() {
   },[householdId,savingsKey,billRevision,recovering,tab]);
   const savingsData=savingsSnapshot?.key===savingsKey?savingsSnapshot:null;
   const [currentMonth,setDashboardMonth] = useState(() => localDate().slice(0,7));
-  const monthTx = transactions.filter(t => t.transaction_date.startsWith(currentMonth));
+  const monthTx = transactions.filter(t => (t.budget_month || t.transaction_date).startsWith(currentMonth));
   const expenses = monthTx.filter(t => t.kind === "expense").reduce((s,t) => s+t.amount_grosz, 0);
   const income = monthTx.filter(t => t.kind === "income").reduce((s,t) => s+t.amount_grosz, 0);
   const monthlySaved=savingsData?savingsNet(savingsData.movements.filter(m=>m.movement_date.startsWith(currentMonth))):null;
@@ -337,12 +346,12 @@ export default function App() {
   const categoryTotals = useMemo(() => categories.filter(c => c.kind === "expense").map(c => ({
     name: c.name, amount: monthTx.filter(t => t.kind === "expense" && t.category_id === c.id).reduce((s,t)=>s+t.amount_grosz,0)/100
   })).filter(c => c.amount > 0).sort((a,b)=>b.amount-a.amount).slice(0,6), [categories, transactions, currentMonth]);
-  const filtered = transactions.filter(t => t.transaction_date.startsWith(historyMonth) && (filterKind === "all" || t.kind === filterKind) && (!filterCategory || t.category_id === filterCategory) && `${t.description ?? ""} ${categories.find(c=>c.id===t.category_id)?.name ?? ""}`.toLocaleLowerCase("pl").includes(search.trim().toLocaleLowerCase("pl")));
+  const filtered = transactions.filter(t => (historyBasis==="budget"?budgetMonthOf(t):t.transaction_date).startsWith(historyMonth) && (filterKind === "all" || t.kind === filterKind) && (!filterCategory || t.category_id === filterCategory) && `${t.description ?? ""} ${categories.find(c=>c.id===t.category_id)?.name ?? ""}`.toLocaleLowerCase("pl").includes(search.trim().toLocaleLowerCase("pl")));
   const filteredIncome = filtered.filter(t=>t.kind==="income").reduce((sum,t)=>sum+t.amount_grosz,0);
   const filteredExpense = filtered.filter(t=>t.kind==="expense").reduce((sum,t)=>sum+t.amount_grosz,0);
   const selectedLimit = limits.find(l=>l.category_id===(limitCategory||null) && l.period===(limitScope==="default"?"default":limitMonth));
   const effectiveLimit = (cid: string | null) => limits.find(l=>l.category_id===cid && l.period===limitMonth) ?? limits.find(l=>l.category_id===cid && l.period==="default");
-  const limitExpenses = transactions.filter(t=>t.kind==="expense" && t.transaction_date.startsWith(limitMonth));
+  const limitExpenses = transactions.filter(t=>t.kind==="expense" && (t.budget_month || t.transaction_date).startsWith(limitMonth));
   const limitRows = [{id:null as string|null,name:"Budżet miesięczny"},...categories.filter(c=>c.kind==="expense").map(c=>({id:c.id,name:c.name}))].map(c=>({...c,limit:effectiveLimit(c.id),spent:limitExpenses.filter(t=>c.id===null||t.category_id===c.id).reduce((a,t)=>a+t.amount_grosz,0)}));
   const nav = [{ label:"Pulpit", icon:LayoutDashboard },{ label:"Transakcje", icon:Wallet },{ label:"Oszczędności", icon:PiggyBank },{ label:"Limity", icon:Wallet },{ label:"Statystyki", icon:ChartNoAxesCombined },{ label:"Stałe opłaty", icon:CalendarDays },{ label:"Ustawienia", icon:Settings }];
 
@@ -374,20 +383,21 @@ export default function App() {
       {busy&&<p role="status" className="muted">Trwa operacja…</p>}
       {message&&<div className="notice global-notice" role="alert">{message}<button onClick={()=>setMessage("")}>×</button></div>}
       {tab==="Pulpit"&&<><section className="welcome"><div><h1>Dzień dobry!</h1><p>Oto podsumowanie Waszych finansów w wybranym miesiącu.</p></div><label>Miesiąc<input type="month" value={currentMonth} onChange={e=>{if(e.target.value)setDashboardMonth(e.target.value)}}/></label></section>
-        <section className="summary-grid savings-dashboard"><article className="summary-card"><span>Przychody</span><strong>{money(income)}</strong><small>W wybranym miesiącu</small></article><article className="summary-card"><span>Wydatki</span><strong>{money(expenses)}</strong><small>Bez przelewów na oszczędności</small></article><article className="summary-card"><span>Odłożono netto</span><strong>{monthlySaved===null?"—":money(monthlySaved)}</strong><small>Wpłaty minus wypłaty</small></article><article className="summary-card highlight"><span>Dostępny budżet</span><strong>{monthlySaved===null?"—":money(income-expenses-monthlySaved)}</strong><small>Przychody minus wydatki i oszczędności netto</small></article><article className="summary-card savings-total"><span>Łączne oszczędności</span><strong>{totalSaved===null?"—":money(totalSaved)}</strong><small>Aktualne saldo wszystkich kont, także archiwalnych</small><button className="text-button" onClick={()=>setTab("Oszczędności")}>Zobacz oszczędności</button></article></section>{!savingsData&&<p className="muted">Dane oszczędności niedostępne lub w trakcie pobierania.</p>}
+        <section className="summary-grid savings-dashboard"><article className="summary-card"><span>Przychody</span><strong>{money(income)}</strong><small>Według miesiąca budżetowego</small></article><article className="summary-card"><span>Wydatki</span><strong>{money(expenses)}</strong><small>Bez przelewów na oszczędności</small></article><article className="summary-card"><span>Odłożono netto</span><strong>{monthlySaved===null?"—":money(monthlySaved)}</strong><small>Wpłaty minus wypłaty</small></article><article className="summary-card highlight"><span>Dostępny budżet</span><strong>{monthlySaved===null?"—":money(income-expenses-monthlySaved)}</strong><small>Przychody minus wydatki i oszczędności netto</small></article><article className="summary-card savings-total"><span>Łączne oszczędności</span><strong>{totalSaved===null?"—":money(totalSaved)}</strong><small>Aktualne saldo wszystkich kont, także archiwalnych</small><button className="text-button" onClick={()=>setTab("Oszczędności")}>Zobacz oszczędności</button></article></section>{!savingsData&&<p className="muted">Dane oszczędności niedostępne lub w trakcie pobierania.</p>}
         <BillsPanel key={householdId+"-summary-"+currentMonth} initialMonth={currentMonth} hid={householdId} categories={categories} transactions={transactions} revision={billRevision} refresh={async()=>{await loadData(householdId);setBillRevision(v=>v+1)}} summary onOpen={()=>setTab("Stałe opłaty")}/>
         <section className="panel" style={{marginBottom:16}}><div className="panel-heading"><h3>Limity budżetowe</h3><button className="primary" onClick={()=>{setLimitMonth(currentMonth);setTab("Limity")}}>Zarządzaj</button></div>{limitsReady?<LimitOverview rows={limitRowsFor(currentMonth,limits,categories,transactions)}/>:<p className="muted">Limity niedostępne – sprawdź połączenie z bazą.</p>}</section>
         <section className="content-grid"><article className="panel chart-panel"><div className="panel-heading"><div><h3>Wydatki według kategorii</h3><p>Podział w wybranym miesiącu</p></div><BarChart3/></div>{categoryTotals.length?<div className="chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categoryTotals} margin={{top:10,right:8,left:0,bottom:0}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={(v:any)=>money(Number(v)*100)}/><Bar dataKey="amount" fill="#6c8cff" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer></div>:<div className="empty">Dodaj pierwsze wydatki, aby zobaczyć wykres.</div>}</article>
-          <article className="panel"><div className="panel-heading"><div><h3>Ostatnie wpisy</h3><p>Najnowsze transakcje</p></div></div><TransactionList authors={authors} ownId={session.user.id} items={monthTx.slice(0,6)} categories={categories} onDelete={deleteTransaction} onEdit={openEdit}/></article></section>
+          <article className="panel"><div className="panel-heading"><div><h3>Ostatnie wpisy</h3><p>Najnowsze transakcje w wybranym budżecie</p></div></div><TransactionList authors={authors} ownId={session.user.id} items={monthTx.slice(0,6)} categories={categories} onDelete={deleteTransaction} onEdit={openEdit}/></article></section>
       </>}
       {tab==="Transakcje"&&<section className="panel">
         <div className="panel-heading"><div><h3>Historia transakcji</h3><p>Przeglądaj i edytuj wpisy</p></div><button className="primary" onClick={openAdd}><Plus size={17}/> Dodaj</button></div>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:16}}><button className="icon-btn" aria-label="Poprzedni miesiąc" onClick={()=>moveMonth(-1)}>‹</button><strong>{new Intl.DateTimeFormat("pl-PL",{month:"long",year:"numeric"}).format(new Date(historyMonth+"-01T12:00:00"))}</strong><button className="icon-btn" aria-label="Następny miesiąc" onClick={()=>moveMonth(1)}>›</button></div>
         <div style={{display:"grid",gap:12,marginBottom:16}}>
+          <label>Przeglądaj według<select value={historyBasis} onChange={e=>setHistoryBasis(e.target.value==="budget"?"budget":"actual")}><option value="actual">Daty operacji</option><option value="budget">Miesiąca budżetowego</option></select></label>
           <label>Szukaj<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Opis lub kategoria"/></label>
           <div className="segmented">{[["all","Wszystkie"],["expense","Wydatki"],["income","Przychody"]].map(([value,label])=><button key={value} className={filterKind===value?"selected":""} onClick={()=>{setFilterKind(value);setFilterCategory("")}}>{label}</button>)}</div>
           <label>Kategoria<select value={filterCategory} onChange={e=>setFilterCategory(e.target.value)}><option value="">Wszystkie kategorie</option>{categories.filter(c=>filterKind==="all"||c.kind===filterKind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-          <button className="text-button" onClick={()=>{setSearch("");setFilterKind("all");setFilterCategory("");setHistoryMonth(localDate().slice(0,7))}}>Wyczyść filtry i wróć do bieżącego miesiąca</button>
+          <button className="text-button" onClick={()=>{setSearch("");setFilterKind("all");setFilterCategory("");setHistoryBasis("actual");setHistoryMonth(localDate().slice(0,7))}}>Wyczyść filtry i wróć do bieżącego miesiąca</button>
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:16,marginBottom:16}}><span>Przychody: <strong>{money(filteredIncome)}</strong></span><span>Wydatki: <strong>{money(filteredExpense)}</strong></span><span>Bilans: <strong>{money(filteredIncome-filteredExpense)}</strong></span></div>
         <p className="muted">Liczba pasujących wpisów: {filtered.length}</p><TransactionList authors={authors} ownId={session.user.id} items={filtered} categories={categories} onDelete={deleteTransaction} onEdit={openEdit}/>
@@ -456,17 +466,17 @@ export default function App() {
       <button aria-expanded={mobileMenu} onClick={()=>setMobileMenu(v=>!v)}><Menu size={21}/><span>Więcej</span></button>
     </nav>
     {toast&&<div className="budget-toast" role="status">{toast}<button aria-label="Zamknij powiadomienie" onClick={()=>setToast("")}>×</button></div>}
-    {showAdd&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowAdd(false)}}><form className="modal" role="dialog" aria-modal="true" aria-label={editingId?"Edytuj wpis":"Dodaj wpis"} onSubmit={addTransaction}><div className="modal-head"><h2>{editingId?"Edytuj wpis":"Dodaj wpis"}</h2><button type="button" className="icon-btn" onClick={()=>setShowAdd(false)}><X/></button></div><div className="segmented"><button type="button" className={kind==="expense"?"selected":""} onClick={()=>{setKind("expense");setCategoryId("")}}>Wydatek</button><button type="button" className={kind==="income"?"selected":""} onClick={()=>{setKind("income");setCategoryId("")}}>Przychód</button></div><label>Kwota (PLN)<input autoFocus inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="np. 125,50"/></label><label>Kategoria<select value={categoryId} onChange={e=>setCategoryId(e.target.value)}><option value="">Bez kategorii</option>{categories.filter(c=>c.kind===kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Opis<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="np. Zakupy spożywcze"/></label><label>Data<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label><button className="primary full" disabled={busy}>{busy?"Zapisywanie…":"Zapisz wpis"}</button></form></div>}
+    {showAdd&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowAdd(false)}}><form className="modal" role="dialog" aria-modal="true" aria-label={editingId?"Edytuj wpis":"Dodaj wpis"} onSubmit={addTransaction}><div className="modal-head"><h2>{editingId?"Edytuj wpis":"Dodaj wpis"}</h2><button type="button" className="icon-btn" onClick={()=>setShowAdd(false)}><X/></button></div><div className="segmented"><button type="button" className={kind==="expense"?"selected":""} onClick={()=>{setKind("expense");setCategoryId("")}}>Wydatek</button><button type="button" className={kind==="income"?"selected":""} onClick={()=>{setKind("income");setCategoryId("")}}>Przychód</button></div><label>Kwota (PLN)<input autoFocus inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="np. 125,50"/></label><label>Kategoria<select value={categoryId} onChange={e=>setCategoryId(e.target.value)}><option value="">Bez kategorii</option>{categories.filter(c=>c.kind===kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Opis<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="np. Zakupy spożywcze"/></label><label>Data<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label><label>Miesiąc budżetowy<input type="month" required value={budgetMonth} onChange={e=>{setManualBudgetMonth(true);setBudgetMonth(e.target.value)}}/></label><small>{manualBudgetMonth?"Zachowano wybrany miesiąc budżetowy.":"Miesiąc dobrany automatycznie na podstawie daty i kategorii."}</small>{manualBudgetMonth&&<button type="button" onClick={()=>{setBudgetMonth(suggestedBudgetMonth(date,kind,categoryId));setManualBudgetMonth(false)}}>Dobierz miesiąc automatycznie</button>}<button className="primary full" disabled={busy}>{busy?"Zapisywanie…":"Zapisz wpis"}</button></form></div>}
   </div>;
 }
 
 function TransactionList({items,categories,onDelete,onEdit,authors,ownId}:{authors:Record<string,string>;ownId:string;items:Tx[];categories:Category[];onDelete:(id:string)=>void;onEdit:(t:Tx)=>void}) {
   if (!items.length) return <div className="empty">Brak transakcji do wyświetlenia.</div>;
-  return <div className="transactions">{items.map(t=>{const c=categories.find(x=>x.id===t.category_id);return <div className="transaction" key={t.id}><div className="transaction-icon" style={{color:c?.color}}>{categoryIcons[c?.icon || ""] || (t.kind==="income"?"↙":"↗")}</div><div className="transaction-info"><strong>{t.description||c?.name||"Transakcja"}</strong><small>{c?.name||"Bez kategorii"} · {new Date(t.transaction_date+"T12:00:00").toLocaleDateString("pl-PL")}</small><small style={{overflowWrap:"anywhere"}}>Dodał(a): {t.created_by===ownId?"Ty":authors[t.created_by]||"Nieznany użytkownik"}</small></div><strong className={t.kind==="income"?"positive":"negative"}>{t.kind==="income"?"+":"−"}{money(t.amount_grosz)}</strong><button className="icon-btn" title="Edytuj wpis" aria-label="Edytuj wpis" onClick={()=>onEdit(t)}>✎</button><button className="delete-btn" title="Usuń wpis" onClick={()=>onDelete(t.id)}>×</button></div>})}</div>;
+  return <div className="transactions">{items.map(t=>{const c=categories.find(x=>x.id===t.category_id);return <div className="transaction" key={t.id}><div className="transaction-icon" style={{color:c?.color}}>{categoryIcons[c?.icon || ""] || (t.kind==="income"?"↙":"↗")}</div><div className="transaction-info"><strong>{t.description||c?.name||"Transakcja"}</strong><small>{c?.name||"Bez kategorii"} · {new Date(t.transaction_date+"T12:00:00").toLocaleDateString("pl-PL")}</small><small>Budżet: {new Intl.DateTimeFormat("pl-PL",{month:"long",year:"numeric"}).format(new Date(budgetMonthOf(t)+"-01T12:00:00"))}</small><small style={{overflowWrap:"anywhere"}}>Dodał(a): {t.created_by===ownId?"Ty":authors[t.created_by]||"Nieznany użytkownik"}</small></div><strong className={t.kind==="income"?"positive":"negative"}>{t.kind==="income"?"+":"−"}{money(t.amount_grosz)}</strong><button className="icon-btn" title="Edytuj wpis" aria-label="Edytuj wpis" onClick={()=>onEdit(t)}>✎</button><button className="delete-btn" title="Usuń wpis" onClick={()=>onDelete(t.id)}>×</button></div>})}</div>;
 }
 
 function limitRowsFor(month:string,limits:BudgetLimit[],categories:Category[],transactions:Tx[]) {
-  const tx=transactions.filter(t=>t.kind==="expense"&&t.transaction_date.startsWith(month));
+  const tx=transactions.filter(t=>t.kind==="expense"&&(t.budget_month || t.transaction_date).startsWith(month));
   return [{id:null as string|null,name:"Budżet miesięczny"},...categories.filter(c=>c.kind==="expense").map(c=>({id:c.id,name:c.name}))].map(c=>({...c,limit:limits.find(l=>l.category_id===c.id&&l.period===month)??limits.find(l=>l.category_id===c.id&&l.period==="default"),spent:tx.filter(t=>c.id===null||t.category_id===c.id).reduce((a,t)=>a+t.amount_grosz,0)}));
 }
 function LimitOverview({rows}:{rows:ReturnType<typeof limitRowsFor>}) {
@@ -502,6 +512,7 @@ function BillsPanel({hid,categories,transactions,revision,refresh,summary=false,
 }
 
 
+function budgetMonthOf(t:Tx){return (t.budget_month || t.transaction_date).slice(0,7);}
 function monthShift(month:string, delta:number) {
   const [y,m]=month.split("-").map(Number);
   return localDate(new Date(y,m-1+delta,1)).slice(0,7);
@@ -522,13 +533,13 @@ function Statistics({transactions,categories,savings}:{transactions:Tx[];categor
   const start=period==="custom"?from:monthShift(anchor,1-Number(period))+"-01";
   const end=period==="custom"?to:monthEnd(anchor);
   const valid=!!start&&!!end&&start<=end;
-  const rows=valid?transactions.filter(t=>t.transaction_date>=start&&t.transaction_date<=end):[];
+  const rows=valid?transactions.filter(t=>period==="custom"?t.transaction_date>=start&&t.transaction_date<=end:budgetMonthOf(t)>=start.slice(0,7)&&budgetMonthOf(t)<=end.slice(0,7)):[];
   const sum=totals(rows);
   const savingRows=savings?.filter(m=>valid&&m.movement_date>=start&&m.movement_date<=end)??[];
   const saved=savingsNet(savingRows);
   const months:string[]=[];
   if(valid) for(let m=start.slice(0,7);m<=end.slice(0,7)&&months.length<1200;m=monthShift(m,1)) months.push(m);
-  const trend=months.map(m=>{const t=totals(rows.filter(r=>r.transaction_date.startsWith(m)));return {month:m,Przychody:t.income/100,Wydatki:t.expense/100,Bilans:(t.income-t.expense)/100};});
+  const trend=months.map(m=>{const t=totals(rows.filter(r=>(period==="custom"?r.transaction_date:budgetMonthOf(r)).startsWith(m)));return {month:m,Przychody:t.income/100,Wydatki:t.expense/100,Bilans:(t.income-t.expense)/100};});
   const groups=new Map<string,{name:string;amount:number;color:string}>();
   for(const t of rows) if(t.kind==="expense") {
     const c=categories.find(c=>c.id===t.category_id), key=c?.id??"none";
@@ -536,20 +547,21 @@ function Statistics({transactions,categories,savings}:{transactions:Tx[];categor
     g.amount+=Number(t.amount_grosz)/100;groups.set(key,g);
   }
   const ranking=[...groups.values()].sort((a,b)=>b.amount-a.amount);
-  const current=totals(transactions.filter(t=>t.transaction_date.startsWith(anchor)));
-  const previous=totals(transactions.filter(t=>t.transaction_date.startsWith(monthShift(anchor,-1))));
+  const current=totals(transactions.filter(t=>budgetMonthOf(t)===anchor));
+  const previous=totals(transactions.filter(t=>budgetMonthOf(t)===monthShift(anchor,-1)));
   const percent=(n:number)=>n.toLocaleString("pl-PL",{maximumFractionDigits:1})+"%";
   const chartMoney=(v:any)=>money(Number(v)*100);
   function exportCsv(){
     const cell=(v:unknown)=>{let x=String(v??"");if(/^[\s]*[=+@-]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';};
-    const lines=[["Data","Typ","Kategoria","Opis","Kwota PLN"],...rows.map(t=>[t.transaction_date,t.kind==="income"?"Przychód":"Wydatek",categories.find(c=>c.id===t.category_id)?.name??"Bez kategorii",t.description??"",(Number(t.amount_grosz)/100).toFixed(2).replace(".",",")])];
+    const lines=[["Data","Miesiąc budżetowy","Typ","Kategoria","Opis","Kwota PLN"],...rows.map(t=>[t.transaction_date,budgetMonthOf(t),t.kind==="income"?"Przychód":"Wydatek",categories.find(c=>c.id===t.category_id)?.name??"Bez kategorii",t.description??"",(Number(t.amount_grosz)/100).toFixed(2).replace(".",",")])];
     const url=URL.createObjectURL(new Blob(["\uFEFF"+lines.map(r=>r.map(cell).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
     const a=document.createElement("a");a.href=url;a.download=`transakcje-${start}-${end}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <div style={{display:"grid",gap:16,minWidth:0}}>
     <section className="panel"><div className="panel-heading"><h3>Statystyki finansowe</h3><button className="primary" disabled={!valid||!rows.length} onClick={exportCsv}>Eksport CSV</button></div>
-      <div style={{display:"flex",flexWrap:"wrap",gap:12}}><label>Okres<select value={period} onChange={e=>setPeriod(e.target.value)}><option value="1">Miesiąc</option><option value="3">3 miesiące</option><option value="6">6 miesięcy</option><option value="12">12 miesięcy</option><option value="custom">Własny zakres</option></select></label>
+      <div style={{display:"flex",flexWrap:"wrap",gap:12}}><label>Okres<select value={period} onChange={e=>setPeriod(e.target.value)}><option value="1">Miesiąc</option><option value="3">3 miesiące</option><option value="6">6 miesięcy</option><option value="12">12 miesięcy</option><option value="custom">Własny zakres dat operacji</option></select></label>
       {period==="custom"?<><label>Od<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Do<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></>:<label>Miesiąc końcowy<input type="month" value={anchor} onChange={e=>{if(e.target.value)setAnchor(e.target.value)}}/></label>}</div>
+      <p className="muted">{period==="custom"?"Według rzeczywistych dat operacji.":"Według miesięcy budżetowych. Oszczędności według dat operacji."}</p>
       <p className="muted">{valid?`${start} – ${end} · ${rows.length} transakcji`:"Wybierz prawidłowy zakres dat."}</p></section>
     {valid&&<><section className="summary-grid">{[["Przychody",money(sum.income)],["Wydatki",money(sum.expense)],["Bilans przed oszczędnościami",money(sum.income-sum.expense)],["Średnie wydatki / miesiąc",money(sum.expense/Math.max(1,months.length))],["Pozostało z przychodów",sum.income>0?percent(100*(sum.income-sum.expense)/sum.income):"—"]].map(([label,value])=><article className="summary-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}</section>
     <section className="panel"><h3>Oszczędności w wybranym okresie</h3>{savings===null?<p className="muted">Dane oszczędności niedostępne.</p>:<div className="stats-row"><div><span>Wpłaty</span><strong>{money(savingRows.filter(m=>m.kind==="deposit").reduce((n,m)=>n+Number(m.amount_grosz),0))}</strong></div><div><span>Wypłaty</span><strong>{money(savingRows.filter(m=>m.kind==="withdrawal").reduce((n,m)=>n+Number(m.amount_grosz),0))}</strong></div><div><span>Odłożono netto</span><strong>{money(saved)}</strong></div><div><span>Dostępny budżet</span><strong>{money(sum.income-sum.expense-saved)}</strong></div></div>}</section>
@@ -559,7 +571,7 @@ function Statistics({transactions,categories,savings}:{transactions:Tx[];categor
     <section className="panel"><h3>Struktura wydatków</h3>{ranking.length?<><div style={{height:260}}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={ranking} dataKey="amount" nameKey="name" innerRadius="45%" outerRadius="80%">{ranking.map((r,i)=><Cell key={i} fill={r.color}/>)}</Pie><Tooltip formatter={chartMoney}/></PieChart></ResponsiveContainer></div>{ranking.map((r,i)=><div className="transaction" key={i}><div className="transaction-info"><strong><span style={{color:r.color}}>● </span>{r.name}</strong><small>{percent(r.amount*10000/sum.expense)}</small></div><strong>{money(r.amount*100)}</strong></div>)}</>:<p className="muted">Brak wydatków.</p>}</section>
     <section className="panel"><h3>Bilans miesięczny</h3><div style={{height:260}}><ResponsiveContainer width="100%" height="100%"><LineChart data={trend}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={chartMoney}/><Line dataKey="Bilans" stroke="#6c8cff" strokeWidth={2}/></LineChart></ResponsiveContainer></div></section></>}
     </>}
-    <section className="panel"><h3>Porównanie miesięcy</h3><label>Miesiąc porównania<input type="month" value={anchor} onChange={e=>{if(e.target.value)setAnchor(e.target.value)}}/></label><p className="muted">{anchor} vs {monthShift(anchor,-1)} · pełne miesiące kalendarzowe (bieżący może być niepełny)</p>{[["Przychody",current.income,previous.income],["Wydatki",current.expense,previous.expense],["Bilans",current.income-current.expense,previous.income-previous.expense]].map(([label,a,b])=><div className="transaction" key={String(label)}><div className="transaction-info"><strong>{label}</strong><small>Poprzednio: {money(Number(b))}</small></div><div><strong>{money(Number(a))}</strong><div className="muted">Zmiana: {Number(a)-Number(b)>0?"+":""}{money(Number(a)-Number(b))}</div></div></div>)}</section>
+    <section className="panel"><h3>Porównanie miesięcy</h3><label>Miesiąc porównania<input type="month" value={anchor} onChange={e=>{if(e.target.value)setAnchor(e.target.value)}}/></label><p className="muted">{anchor} vs {monthShift(anchor,-1)} · według miesięcy budżetowych</p>{[["Przychody",current.income,previous.income],["Wydatki",current.expense,previous.expense],["Bilans",current.income-current.expense,previous.income-previous.expense]].map(([label,a,b])=><div className="transaction" key={String(label)}><div className="transaction-info"><strong>{label}</strong><small>Poprzednio: {money(Number(b))}</small></div><div><strong>{money(Number(a))}</strong><div className="muted">Zmiana: {Number(a)-Number(b)>0?"+":""}{money(Number(a)-Number(b))}</div></div></div>)}</section>
   </div>;
 }
 
