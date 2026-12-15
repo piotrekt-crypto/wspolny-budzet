@@ -1,5 +1,5 @@
 import "./mobile-ui.css";
-import { suggestBudgetMonth, readBankFile } from "./lib/bankImport";
+import { suggestBudgetMonth, readBankFile, validDate } from "./lib/bankImport";
 import type { BankOperation } from "./lib/bankImport";
 import { useEffect, useMemo, useState, useRef } from "react";
 import type { FormEvent } from "react";
@@ -494,9 +494,27 @@ function classifyImport(rows:BankOperation[],history:ImportHistoryRow[]){
   const ids=new Set(history.map(r=>r.bank_import_id).filter(Boolean));
   const key=(date:string,amount:number,out:boolean)=>`${date}|${amount}|${out}`;
   const manual=new Set(history.filter(r=>!r.bank_import_id).map(r=>key(r.date,Number(r.amount_grosz),r.kind==='expense'||r.kind==='deposit')));
-  return rows.map(r=>(r.bankImportId && ids.has(r.bankImportId))?'saved' as const:manual.has(key(r.orderDate,Math.abs(r.amountGrosz),r.amountGrosz<0))?'possible' as const:'new' as const);
+  return rows.map(r=>(r.bankImportId && ids.has(r.bankImportId))?'saved' as const:(manual.has(key(r.orderDate,Math.abs(r.amountGrosz),r.amountGrosz<0))||(r.executionDate!==null&&manual.has(key(r.executionDate,Math.abs(r.amountGrosz),r.amountGrosz<0))))?'possible' as const:'new' as const);
 }
-// Only recognised merchant brands are persisted; never raw bank descriptions.
+type BankRule = {id:string; merchant_key:string; kind:"income"|"expense"; category_id:string};
+const normalizeMerchant=(name:string)=>name.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l').replace(/[^a-z0-9]+/g,' ').trim();
+const merchantLocation=(r:BankOperation)=>r.description.match(/Lokalizacja\s*:\s*Adres\s*:\s*(.*?)(?:\s+Miasto\s*:|$)/iu)?.[1]??'';
+function matchRule(r:BankOperation,rules:BankRule[],categories:Category[]){
+ const location=' '+normalizeMerchant(merchantLocation(r))+' ';
+ const brand=merchantKey(r);
+ return rules.filter(x=>x.kind===r.kind&&categories.some(c=>c.id===x.category_id&&c.kind===r.kind)&& (x.merchant_key===brand || (!!normalizeMerchant(x.merchant_key)&&location.includes(' '+normalizeMerchant(x.merchant_key)+' ')))).sort((a,b)=>Number(b.merchant_key===brand)-Number(a.merchant_key===brand)||b.merchant_key.length-a.merchant_key.length||a.merchant_key.localeCompare(b.merchant_key))[0];
+}
+function BankRulesPanel({hid,categories,revision,disabled}:{hid:string;categories:Category[];revision:number;disabled:boolean}){
+ const [rules,setRules]=useState<BankRule[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[editing,setEditing]=useState(''),[name,setName]=useState(''),[kind,setKind]=useState<'income'|'expense'>('expense'),[category,setCategory]=useState('');
+ const lock=useRef(false);
+ async function reload(){const db=supabase;if(!db)return;const res=await db.from('bank_category_rules').select('id,merchant_key,kind,category_id').eq('household_id',hid).order('merchant_key');if(res.error){setError('Nie udało się pobrać reguł.');return;}setRules(res.data as BankRule[]);}
+ useEffect(()=>{void reload();},[hid,revision]);
+ function reset(){setEditing('');setName('');setKind('expense');setCategory('');}
+ async function save(){const db=supabase;if(!db||lock.current||disabled)return;const key=name.trim().replace(/\s+/g,' ');if(key.length>200||!normalizeMerchant(key)||!categories.some(c=>c.id===category&&c.kind===kind)){setError('Podaj nazwę sprzedawcy i właściwą kategorię.');return;}if(rules.some(r=>r.id!==editing&&r.kind===kind&&normalizeMerchant(r.merchant_key)===normalizeMerchant(key))){setError('Taka reguła już istnieje. Edytuj ją na liście.');return;}lock.current=true;setBusy(true);setError('');try{const values={merchant_key:key,kind,category_id:category};const res=editing?await db.from('bank_category_rules').update(values).eq('household_id',hid).eq('id',editing).select('id').single():await db.from('bank_category_rules').insert({...values,household_id:hid});if(res.error)throw res.error;reset();await reload();}catch{setError('Nie udało się zapisać reguły. Odśwież listę i spróbuj ponownie.');}finally{lock.current=false;setBusy(false);}}
+ async function remove(r:BankRule){const db=supabase;if(!db||lock.current||disabled||!confirm('Usunąć regułę '+r.merchant_key+'?'))return;lock.current=true;setBusy(true);setError('');try{const res=await db.from('bank_category_rules').delete().eq('household_id',hid).eq('id',r.id);if(res.error)throw res.error;if(editing===r.id)reset();await reload();}catch{setError('Nie udało się usunąć reguły.');}finally{lock.current=false;setBusy(false);}}
+ return <details style={{marginBottom:16}}><summary>Reguły kategorii ({rules.length})</summary><fieldset disabled={busy||disabled} style={{border:0,padding:0,display:'grid',gap:8,minWidth:0}}><p className="muted">Wpisz fragment nazwy sprzedawcy widoczny w lokalizacji płatności, bez danych osobowych. Zmiany obowiązują przy kolejnym wczytaniu XML.</p><button type="button" onClick={()=>void reload()}>Odśwież reguły</button>{error&&<p role="alert">{error}</p>}{rules.map(r=><div key={r.id} style={{borderBottom:'1px solid var(--bu-border)',padding:'8px 0'}}><strong>{r.merchant_key}</strong><p>{categories.find(c=>c.id===r.category_id)?.name??'Brak kategorii'} · {r.kind==='expense'?'Wydatek':'Przychód'}</p><button type="button" onClick={()=>{setEditing(r.id);setName(r.merchant_key);setKind(r.kind);setCategory(r.category_id);}}>Edytuj</button> <button type="button" onClick={()=>void remove(r)}>Usuń</button></div>)}<strong>{editing?'Edytuj regułę':'Dodaj własną regułę'}</strong><label>Nazwa sprzedawcy<input maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label><label>Rodzaj<select value={kind} onChange={e=>{setKind(e.target.value as 'income'|'expense');setCategory('');}}><option value="expense">Wydatek</option><option value="income">Przychód</option></select></label><label>Kategoria<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Wybierz kategorię</option>{categories.filter(c=>c.kind===kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button type="button" onClick={()=>void save()}>Zapisz regułę</button>{editing&&<button type="button" onClick={reset}>Anuluj edycję</button>}</fieldset></details>;
+}
+// Recognised brands are persisted; custom names are entered explicitly.
 function merchantKey(r:BankOperation):string {
   const name=r.description.match(/Lokalizacja\s*:\s*Adres\s*:\s*(.*?)(?:\s+Miasto\s*:|$)/iu)?.[1]??'';
   const normalized=name.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l');
@@ -506,6 +524,7 @@ function merchantKey(r:BankOperation):string {
 type ImportDraft = BankOperation & { merchantKey:string; remember:boolean; suggested:boolean; rowId:number; selected:boolean; duplicateStatus:"new"|"saved"|"possible"; categoryId:string; accountId:string; editedDescription:string; manualMonth:boolean };
 function BankImportPreview({categories,accounts,hid,ownId,refresh}:{categories:Category[];accounts:SavingsAccount[];hid:string;ownId:string;refresh:()=>Promise<void>}) {
   const [rows,setRows]=useState<ImportDraft[]>([]);
+  const [ruleRevision,setRuleRevision]=useState(0);
   const [saving,setSaving]=useState(false);
   const lock=useRef(false);
   const [report,setReport]=useState<{saved:number;duplicates:number;errors:string[];ruleWarnings:string[]}|null>(null);
@@ -514,8 +533,8 @@ function BankImportPreview({categories,accounts,hid,ownId,refresh}:{categories:C
     if(!db||lock.current)return;
     const chosen=rows.filter(r=>r.selected&&!r.pending&&r.duplicateStatus!=='saved');
     if(!chosen.length)return;
-    const invalid=chosen.filter(r=>!r.bankImportId||r.orderDate>localDate()||((r.kind==='deposit'||r.kind==='withdrawal')?!accounts.some(a=>a.id===r.accountId&&a.is_active&&r.orderDate>=a.opening_date):(!/^\d{4}-(0[1-9]|1[0-2])$/.test(r.budgetMonth)||(!!r.categoryId&&!categories.some(c=>c.id===r.categoryId&&c.kind===r.kind)))));
-    if(invalid.length){setError(`Nie można zapisać: ${invalid.length} operacji ma nieprawidłową datę, kategorię lub konto oszczędnościowe. Popraw lub odznacz te operacje.`);return;}
+    const invalid=chosen.filter(r=>validation(r).length>0);
+    if(invalid.length){setFilter('invalid');setQuery('');setError(`Nie można zapisać: ${invalid.length} zaznaczonych operacji wymaga poprawy. Wyświetlono operacje z błędami.`);return;}
     if(!confirm(`Zapisać ${chosen.length} operacji w rzeczywistym budżecie? Możliwe duplikaty zaznaczone ręcznie również zostaną zapisane.`))return;
     lock.current=true;setSaving(true);setError('');setReport(null);
     const result={saved:0,duplicates:0,errors:[] as string[],ruleWarnings:[] as string[]};
@@ -526,7 +545,7 @@ function BankImportPreview({categories,accounts,hid,ownId,refresh}:{categories:C
           const common={household_id:hid,created_by:ownId,bank_import_id:r.bankImportId,kind:r.kind,amount_grosz:Math.abs(r.amountGrosz),description:r.editedDescription.trim()||null};
           const response=r.kind==='expense'||r.kind==='income'
             ?await db.from('transactions').insert({...common,category_id:r.categoryId||null,transaction_date:r.orderDate,budget_month:r.budgetMonth+'-01'})
-            :await db.from('savings_movements').insert({...common,savings_account_id:r.accountId,movement_date:r.orderDate});
+            :await db.from('savings_movements').insert({...common,savings_account_id:r.accountId,movement_date:r.executionDate});
           if(response.error){if(response.error.code==='23505'&&(response.error.message.includes('bank_import_id')||response.error.message.includes('Operacja została już zaimportowana'))){result.duplicates++;completed.add(r.rowId);}else result.errors.push(`Operacja ${r.rowId+1} (${r.orderDate}): ${polishError(response.error.message)}`);}
           else{result.saved++;completed.add(r.rowId);
             if(r.remember&&r.merchantKey&&r.categoryId&&(r.kind==='expense'||r.kind==='income')){
@@ -538,11 +557,29 @@ function BankImportPreview({categories,accounts,hid,ownId,refresh}:{categories:C
       }
       setRows(old=>old.map(r=>completed.has(r.rowId)?{...r,selected:false,duplicateStatus:"saved"}:r));
       try{await refresh();}catch{setError('Zapis zakończony. Odśwież aplikację, aby zobaczyć aktualne dane.');}
-    }finally{setReport(result);lock.current=false;setSaving(false);}
+    }finally{setReport(result);setRuleRevision(v=>v+1);lock.current=false;setSaving(false);}
+  }
+  function validation(r:ImportDraft):string[]{
+    if(r.pending||r.duplicateStatus==='saved')return [];
+    const issues:string[]=[];
+    if(!r.bankImportId)issues.push('Brak identyfikatora bankowego.');
+    const savings=r.kind==='deposit'||r.kind==='withdrawal';
+    const date=savings?r.executionDate:r.orderDate;
+    if(!date||!validDate(date))issues.push('Brak prawidłowej daty zapisu.');
+    else if(date>localDate())issues.push('Data zapisu jest w przyszłości.');
+    if(r.kind==='deposit'||r.kind==='withdrawal'){
+      const account=accounts.find(a=>a.id===r.accountId&&a.is_active);
+      if(!account)issues.push('Wybierz aktywne konto oszczędnościowe.');
+      else if(date&&date<account.opening_date)issues.push(`Operacja sprzed otwarcia konta (${account.opening_date}).`);
+    }else{
+      if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(r.budgetMonth))issues.push('Nieprawidłowy miesiąc budżetowy.');
+      if(r.categoryId&&!categories.some(c=>c.id===r.categoryId&&c.kind===r.kind))issues.push('Kategoria nie istnieje lub nie pasuje do typu operacji.');
+    }
+    return issues;
   }
   const activeAccounts=accounts.filter(a=>a.is_active);
   const salaryCategory=(id:string)=>/^(wynagrodzenie|wynagrodzenia|pensja|wypłata)$/iu.test(categories.find(c=>c.id===id)?.name.trim()??'');
-  function update(id:number, patch:Partial<ImportDraft>){setRows(old=>old.map(r=>r.rowId===id&&!r.pending&&r.duplicateStatus!=='saved'?{...r,...patch}:r));}
+  function update(id:number, patch:Partial<ImportDraft>){setError('');setRows(old=>old.map(r=>r.rowId===id&&!r.pending&&r.duplicateStatus!=='saved'?{...r,...patch}:r));}
   function changeKind(r:ImportDraft,kind:BankOperation['kind']){
     const salary=kind==='income'&&r.salary;
     update(r.rowId,{kind,categoryId:'',remember:false,suggested:false,accountId:activeAccounts.find(a=>a.name===r.savingsHint)?.id??'',budgetMonth:r.manualMonth?r.budgetMonth:suggestBudgetMonth(r.orderDate,salary)});
@@ -560,11 +597,12 @@ function BankImportPreview({categories,accounts,hid,ownId,refresh}:{categories:C
   const settled=rows.filter(r=>!r.pending);
   const count=(kind:BankOperation['kind'])=>settled.filter(r=>r.kind===kind).length;
   const total=(kind:BankOperation['kind'])=>settled.filter(r=>r.kind===kind).reduce((s,r)=>s+Math.abs(r.amountGrosz),0);
-  const visible=rows.filter(r=>(filter==='all'||(filter==='pending'?r.pending:!r.pending&&(['new','saved','possible'].includes(filter)?r.duplicateStatus===filter:(filter==='savings'?r.kind==='deposit'||r.kind==='withdrawal':r.kind===filter))))&&`${r.description} ${r.editedDescription} ${r.type} ${r.orderDate}`.toLocaleLowerCase('pl').includes(query.trim().toLocaleLowerCase('pl')));
+  const visible=rows.filter(r=>(filter==='all'||(filter==='invalid'?validation(r).length>0:filter==='pending'?r.pending:!r.pending&&(['new','saved','possible'].includes(filter)?r.duplicateStatus===filter:(filter==='savings'?r.kind==='deposit'||r.kind==='withdrawal':r.kind===filter))))&&`${r.description} ${r.editedDescription} ${r.type} ${r.orderDate}`.toLocaleLowerCase('pl').includes(query.trim().toLocaleLowerCase('pl')));
   function clear(){setReport(null);setRows([]);setFilename("");setError("");setLoaded(false);setFilter('all');setQuery('');if(input.current)input.current.value='';}
-  async function load(file:File){clear();setLoading(true);try{const result=await readBankFile(file);const history=await readImportHistory(hid);const statuses=classifyImport(result,history);const db=supabase;if(!db)throw new Error('Brak połączenia z bazą.');const rules=await db.from('bank_category_rules').select('merchant_key,kind,category_id').eq('household_id',hid);if(rules.error)throw new Error('Nie udało się pobrać reguł kategorii.');setRows(result.map((r,rowId)=>{const key=merchantKey(r);const rule=rules.data?.find(x=>x.merchant_key===key&&x.kind===r.kind&&categories.some(c=>c.id===x.category_id&&c.kind===r.kind));return {...r,rowId,merchantKey:key,remember:false,suggested:!!rule,duplicateStatus:statuses[rowId],selected:!r.pending&&statuses[rowId]==='new',categoryId:rule?.category_id??(r.salary?categories.find(c=>c.kind==='income'&&salaryCategory(c.id))?.id??'':''),accountId:activeAccounts.find(a=>a.name===r.savingsHint)?.id??'',editedDescription:r.savingsHint??r.description.match(/Tytuł\s*:\s*(.*?)(?:\s+Referencje własne|$)/iu)?.[1]?.trim()??r.description.match(/Lokalizacja\s*:\s*Adres\s*:\s*(.*?)(?:\s+Miasto\s*:|$)/iu)?.[1]?.trim()??r.type,manualMonth:false};}));setFilename(file.name);setLoaded(true);}catch(e){setError(e instanceof Error?e.message:'Nie udało się odczytać pliku.');}finally{setLoading(false);}}
+  async function load(file:File){clear();setLoading(true);try{const result=await readBankFile(file);const history=await readImportHistory(hid);const statuses=classifyImport(result,history);const db=supabase;if(!db)throw new Error('Brak połączenia z bazą.');const rules=await db.from('bank_category_rules').select('id,merchant_key,kind,category_id').eq('household_id',hid);if(rules.error)throw new Error('Nie udało się pobrać reguł kategorii.');setRows(result.map((r,rowId)=>{const rule=matchRule(r,(rules.data??[]) as BankRule[],categories);const key=rule?.merchant_key??merchantKey(r);return {...r,rowId,merchantKey:key,remember:false,suggested:!!rule,duplicateStatus:statuses[rowId],selected:!r.pending&&statuses[rowId]==='new',categoryId:rule?.category_id??(r.salary?categories.find(c=>c.kind==='income'&&salaryCategory(c.id))?.id??'':''),accountId:activeAccounts.find(a=>a.name===r.savingsHint)?.id??'',editedDescription:r.savingsHint??r.description.match(/Tytuł\s*:\s*(.*?)(?:\s+Referencje własne|$)/iu)?.[1]?.trim()??r.description.match(/Lokalizacja\s*:\s*Adres\s*:\s*(.*?)(?:\s+Miasto\s*:|$)/iu)?.[1]?.trim()??r.type,manualMonth:false};}));setFilename(file.name);setLoaded(true);}catch(e){setError(e instanceof Error?e.message:'Nie udało się odczytać pliku.');}finally{setLoading(false);}}
   return <section className="panel" style={{minWidth:0}}>
     <h3>Import operacji bankowych</h3>
+    <BankRulesPanel hid={hid} categories={categories} revision={ruleRevision} disabled={saving||loading}/>
     <p className="muted">Plik XML jest odczytywany lokalnie. Zapis następuje dopiero po potwierdzeniu importu.</p>
     <label>Wybierz plik XML<input ref={input} type="file" accept=".xml,application/xml,text/xml" disabled={loading||saving} onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);}}/></label>
     {loading&&<p role="status">Odczytywanie pliku…</p>}
@@ -577,19 +615,22 @@ function BankImportPreview({categories,accounts,hid,ownId,refresh}:{categories:C
         {(['expense','income','deposit','withdrawal'] as const).map(k=><article className="summary-card" key={k}><span>{labels[k]} ({count(k)})</span><strong>{money(total(k))}</strong></article>)}
       </div>
       <p className="muted">Typy są sugestiami. Sumy obejmują wszystkie rozliczone operacje, także odznaczone. Już zaimportowane są zablokowane. Możliwe duplikaty wpisów ręcznych wymagają świadomego zaznaczenia. Statusy odzwierciedlają historię z chwili wczytania pliku.</p>
-      <div style={{display:'grid',gap:12,marginBottom:16}}><label>Rodzaj operacji<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Wszystkie</option><option value="expense">Wydatki rozliczone</option><option value="income">Przychody rozliczone</option><option value="savings">Oszczędności rozliczone</option><option value="new">Nowe</option><option value="saved">Już zaimportowane</option><option value="possible">Możliwe duplikaty</option><option value="pending">Nierozliczone</option></select></label><label>Szukaj<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Opis, typ lub data"/></label></div>
+      <div style={{display:'grid',gap:12,marginBottom:16}}><label>Rodzaj operacji<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Wszystkie</option><option value="expense">Wydatki rozliczone</option><option value="income">Przychody rozliczone</option><option value="savings">Oszczędności rozliczone</option><option value="new">Nowe</option><option value="saved">Już zaimportowane</option><option value="possible">Możliwe duplikaty</option><option value="invalid">Wymagają poprawy ({rows.filter(r=>validation(r).length>0).length})</option><option value="pending">Nierozliczone</option></select></label><label>Szukaj<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Opis, typ lub data"/></label></div>
       <div style={{display:'flex',flexWrap:'wrap',gap:8}}><button type="button" onClick={()=>setRows(old=>old.map(r=>({...r,selected:!r.pending&&r.duplicateStatus==='new'})))}>Zaznacz wszystkie nowe</button><button type="button" onClick={()=>setRows(old=>old.map(r=>({...r,selected:false})))}>Odznacz wszystkie</button><button type="button" onClick={()=>{const ids=new Set(visible.map(r=>r.rowId));setRows(old=>old.map(r=>ids.has(r.rowId)&&!r.pending&&r.duplicateStatus==='new'?{...r,selected:true}:r));}}>Zaznacz widoczne nowe</button></div>
-      <p role="status">Nowe: {settled.filter(r=>r.duplicateStatus==='new').length} · Już zaimportowane: {settled.filter(r=>r.duplicateStatus==='saved').length} · Możliwe duplikaty: {settled.filter(r=>r.duplicateStatus==='possible').length}</p><p role="status">Widoczne: {visible.length} z {rows.length} · Wybrane: {rows.filter(r=>r.selected&&!r.pending&&r.duplicateStatus!=='saved').length}</p>
+      <button type="button" onClick={()=>setRows(old=>old.map(r=>validation(r).length?{...r,selected:false}:r))}>Odznacz operacje z błędami</button>
+      <p role="status">Zaznaczone z błędami: {rows.filter(r=>r.selected&&validation(r).length>0).length}</p><p role="status">Nowe: {settled.filter(r=>r.duplicateStatus==='new').length} · Już zaimportowane: {settled.filter(r=>r.duplicateStatus==='saved').length} · Możliwe duplikaty: {settled.filter(r=>r.duplicateStatus==='possible').length}</p><p role="status">Widoczne: {visible.length} z {rows.length} · Wybrane: {rows.filter(r=>r.selected&&!r.pending&&r.duplicateStatus!=='saved').length}</p>
       {visible.map(r=><article key={r.rowId} style={{borderTop:'1px solid var(--bu-border)',padding:'12px 0',display:'grid',gap:6,minWidth:0}}>
         <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><strong>{r.type}</strong><strong className={r.amountGrosz<0?'negative':'positive'}>{money(r.amountGrosz)}</strong></div>
         <small>{r.orderDate} · Realizacja: {r.executionDate??'oczekuje'}</small>
         <strong>{r.pending?'Nierozliczona — pomijana':labels[r.kind]}{r.savingsHint?' · '+r.savingsHint:''}</strong>
+        {!r.pending&&(r.kind==='deposit'||r.kind==='withdrawal')&&<small>Data zapisu oszczędności: {r.executionDate}</small>}
         {!r.pending&&(r.kind==='expense'||r.kind==='income')&&<small>Budżet: {r.budgetMonth}{r.salary?' · Wynagrodzenie':''}</small>}
+        {validation(r).length>0&&<div role="status" style={{border:'1px solid #dc2626',borderRadius:8,padding:8}}><strong className="negative">Operacja {r.rowId+1}: {r.editedDescription} — wymaga poprawy</strong>{validation(r).map(issue=><p key={issue}>{issue}</p>)}</div>}
         <label style={{display:'flex',alignItems:'center',gap:8}}><input style={{width:'auto'}} type="checkbox" checked={r.selected&&!r.pending&&r.duplicateStatus!=='saved'} disabled={r.pending||r.duplicateStatus==='saved'} onChange={e=>update(r.rowId,{selected:e.target.checked})}/> Uwzględnij w imporcie</label>
         {!r.pending&&<strong>{r.duplicateStatus==='saved'?'Już zaimportowana':r.duplicateStatus==='possible'?'Możliwy duplikat — sprawdź historię':'Nowa operacja'}</strong>}
         {!r.pending&&r.duplicateStatus!=='saved'&&<details><summary>Edytuj klasyfikację</summary><div style={{display:'grid',gap:10,marginTop:10}}>
           <label>Typ<select value={r.kind} onChange={e=>changeKind(r,e.target.value as BankOperation['kind'])}>{(r.amountGrosz<0?(['expense','deposit'] as const):(['income','withdrawal'] as const)).map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label>
-          {r.kind==='expense'||r.kind==='income'?<><label>Kategoria<select value={r.categoryId} onChange={e=>changeCategory(r,e.target.value)}><option value="">Bez kategorii</option>{categories.filter(c=>c.kind===r.kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>{r.suggested&&<small>Podpowiedź z zapamiętanej reguły: {r.merchantKey}</small>}{r.merchantKey&&<label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" style={{width:'auto'}} disabled={!r.categoryId} checked={r.remember} onChange={e=>update(r.rowId,{remember:e.target.checked})}/> Zapamiętaj kategorię na przyszłość ({r.merchantKey})</label>}<label>Miesiąc budżetowy<input type="month" value={r.budgetMonth} onChange={e=>{if(e.target.value)update(r.rowId,{budgetMonth:e.target.value,manualMonth:true});}}/></label><button type="button" onClick={()=>update(r.rowId,{manualMonth:false,budgetMonth:suggestBudgetMonth(r.orderDate,r.kind==='income'&&(r.categoryId?salaryCategory(r.categoryId):r.salary))})}>Dobierz miesiąc automatycznie</button></>:<><label>Konto oszczędnościowe<select value={r.accountId} onChange={e=>update(r.rowId,{accountId:e.target.value})}><option value="">Wybierz konto</option>{activeAccounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{!activeAccounts.some(a=>a.id===r.accountId)?<small>Wybierz aktywne konto przed zapisem.</small>:r.orderDate<(activeAccounts.find(a=>a.id===r.accountId)?.opening_date??'')?<small>Uwaga: operacja sprzed daty otwarcia konta. Wymaga uzgodnienia salda początkowego.</small>:null}</>}
+          {r.kind==='expense'||r.kind==='income'?<><label>Kategoria<select value={r.categoryId} onChange={e=>changeCategory(r,e.target.value)}><option value="">Bez kategorii</option>{categories.filter(c=>c.kind===r.kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>{r.suggested&&<small>Podpowiedź z zapamiętanej reguły: {r.merchantKey}</small>}{r.merchantKey&&<label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" style={{width:'auto'}} disabled={!r.categoryId} checked={r.remember} onChange={e=>update(r.rowId,{remember:e.target.checked})}/> Zapamiętaj kategorię na przyszłość ({r.merchantKey})</label>}<label>Miesiąc budżetowy<input type="month" value={r.budgetMonth} onChange={e=>{if(e.target.value)update(r.rowId,{budgetMonth:e.target.value,manualMonth:true});}}/></label><button type="button" onClick={()=>update(r.rowId,{manualMonth:false,budgetMonth:suggestBudgetMonth(r.orderDate,r.kind==='income'&&(r.categoryId?salaryCategory(r.categoryId):r.salary))})}>Dobierz miesiąc automatycznie</button></>:<><label>Konto oszczędnościowe<select value={r.accountId} onChange={e=>update(r.rowId,{accountId:e.target.value})}><option value="">Wybierz konto</option>{activeAccounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{!activeAccounts.some(a=>a.id===r.accountId)?<small>Wybierz aktywne konto przed zapisem.</small>:r.executionDate&&r.executionDate<(activeAccounts.find(a=>a.id===r.accountId)?.opening_date??'')?<small>Uwaga: operacja sprzed daty otwarcia konta. Wymaga uzgodnienia salda początkowego.</small>:null}</>}
           <label>Opis do budżetu<input value={r.editedDescription} onChange={e=>update(r.rowId,{editedDescription:e.target.value})}/></label>
         </div></details>}
         <details><summary>Opis bankowy</summary><p style={{overflowWrap:'anywhere',whiteSpace:'pre-wrap'}}>{r.description}</p></details>
