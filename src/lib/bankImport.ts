@@ -13,7 +13,7 @@ export function validDate(s: string): boolean {
 export function suggestBudgetMonth(date: string, salary: boolean): string {
   if (!validDate(date)) return date.slice(0,7);
   const [y,m,d] = date.split('-').map(Number);
-  if (!salary || d <= 25) return date.slice(0,7);
+  if (!salary || d <= 20) return date.slice(0,7);
   return `${m === 12 ? y+1 : y}-${String(m === 12 ? 1 : m+1).padStart(2,'0')}`;
 }
 function cents(s: string): number {

@@ -494,7 +494,7 @@ function classifyImport(rows:BankOperation[],history:ImportHistoryRow[]){
   const ids=new Set(history.map(r=>r.bank_import_id).filter(Boolean));
   const key=(date:string,amount:number,out:boolean)=>`${date}|${amount}|${out}`;
   const manual=new Set(history.filter(r=>!r.bank_import_id).map(r=>key(r.date,Number(r.amount_grosz),r.kind==='expense'||r.kind==='deposit')));
-  return rows.map(r=>ids.has(r.bankImportId)?'saved' as const:manual.has(key(r.orderDate,Math.abs(r.amountGrosz),r.amountGrosz<0))?'possible' as const:'new' as const);
+  return rows.map(r=>(r.bankImportId && ids.has(r.bankImportId))?'saved' as const:manual.has(key(r.orderDate,Math.abs(r.amountGrosz),r.amountGrosz<0))?'possible' as const:'new' as const);
 }
 // Only recognised merchant brands are persisted; never raw bank descriptions.
 function merchantKey(r:BankOperation):string {
