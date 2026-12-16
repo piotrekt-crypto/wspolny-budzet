@@ -134,3 +134,48 @@ html body, .app-shell .main-content, .center { background:var(--bu-bg); color:va
 .app-shell .savings-dashboard { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .app-shell .savings-dashboard .savings-total { grid-column:1 / -1; }
 @media(max-width:760px){.app-shell .savings-dashboard {grid-template-columns:minmax(0,1fr);}}
+
+
+/* 1.1.1 / 11H.1: keep imported descriptions within transaction rows. */
+@media (max-width:760px) {
+  .app-shell .transactions {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-shell .transaction {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-shell .transaction > .transaction-info {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 100px;
+  }
+  .app-shell .transaction-info > strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-shell .transaction-info > small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .app-shell .transaction > .transaction-icon,
+  .app-shell .transaction > strong,
+  .app-shell .transaction > button {
+    flex-shrink: 0;
+  }
+  .app-shell .transaction > strong {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .app-shell .savings-history { min-width: 0; max-width: 100%; }
+}
