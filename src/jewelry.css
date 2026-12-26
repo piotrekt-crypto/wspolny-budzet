@@ -1,0 +1,77 @@
+/* Domowy Budżet 1.2 — independent jewelry ledger, using the existing theme. */
+.app-shell .sidebar { overflow-y: auto; }
+.jewelry-module { display: grid; gap: 16px; min-width: 0; max-width: 100%; }
+.jewelry-module > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.jewelry-navigation { display: grid; gap: 14px; }
+.jewelry-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.jewelry-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.jewelry-heading p { margin: 6px 0 0; }
+.jewelry-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.app-shell .jewelry-tabs button,
+.app-shell .jewelry-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  background: var(--bu-panel); border: 1px solid var(--bu-border); color: var(--bu-text);
+  border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 13px;
+  cursor: pointer; min-width: 0; min-height: 42px; white-space: normal;
+}
+.app-shell .jewelry-tabs button.selected { background: var(--bu-accent); border-color: var(--bu-accent); color: #fff; font-weight: 600; }
+.app-shell .jewelry-tabs button:hover:not(.selected):not(:disabled),
+.app-shell .jewelry-secondary:hover:not(:disabled) { background: var(--bu-bg); }
+.app-shell .jewelry-module button:disabled { opacity: .55; cursor: not-allowed; }
+.jewelry-tabs svg, .jewelry-secondary svg { flex-shrink: 0; }
+.jewelry-controls { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.jewelry-month { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.jewelry-month label { min-width: 0; flex: 1; }
+.jewelry-month input { width: 100%; }
+.jewelry-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.jewelry-summary .summary-card { min-width: 0; overflow-wrap: anywhere; }
+.jewelry-list { display: grid; min-width: 0; }
+.jewelry-entry { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--bu-border); min-width: 0; }
+.jewelry-entry:last-child { border-bottom: 0; }
+.jewelry-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; background: var(--bu-bg); flex: 0 0 42px; }
+.jewelry-entry-description { min-width: 0; flex: 1 1 120px; }
+.jewelry-entry-description strong, .jewelry-entry-description small { display: block; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.jewelry-entry-description small { margin-top: 4px; color: var(--bu-muted); font-size: 12px; }
+.jewelry-amount { flex: 0 1 auto; font-size: 14px; text-align: right; overflow-wrap: anywhere; min-width: 0; font-variant-numeric: tabular-nums; }
+.jewelry-entry .jewelry-amount.income { color: var(--bu-text); }
+.jewelry-entry .jewelry-amount.expense { color: var(--bu-text); }
+.jewelry-row-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+.jewelry-row-actions button { min-width: 32px; min-height: 36px; }
+.jewelry-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; margin: 12px 0; }
+.jewelry-filters label, .jewelry-statistics label { min-width: 0; }
+.jewelry-inline-totals { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+.jewelry-inline-totals span { overflow-wrap: anywhere; min-width: 0; }
+.jewelry-category-form { display: grid; gap: 12px; max-width: 440px; border-top: 1px solid var(--bu-border); padding-top: 16px; margin-top: 16px; }
+.jewelry-category-form h3 { margin: 0; }
+.jewelry-category-form input[type="color"] { height: 42px; width: 80px; padding: 4px; }
+.jewelry-statistics { display: grid; gap: 16px; }
+.jewelry-statistics h3 { margin: 0; }
+.jewelry-chart { height: 290px; width: 100%; min-width: 0; }
+.jewelry-pie { height: 260px; }
+.jewelry-distribution { display: grid; }
+.jewelry-distribution-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; gap: 10px; align-items: center; border-bottom: 1px solid var(--bu-border); padding: 10px 0; }
+.jewelry-distribution-row:last-child { border-bottom: 0; }
+.jewelry-distribution-row span { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.jewelry-distribution-row strong { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.jewelry-distribution-row i { width: 12px; height: 12px; border-radius: 3px; flex: 0 0 12px; }
+.jewelry-distribution-row small { text-align: right; white-space: nowrap; }
+.jewelry-module .modal { color: var(--bu-text); }
+.jewelry-form-modal .modal-head h2 { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 760px) {
+  .jewelry-module { gap: 12px; }
+  .jewelry-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .app-shell .jewelry-tabs button { font-size: 13px; padding: 9px 5px; }
+  .jewelry-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .app-shell .jewelry-summary > .summary-card { grid-column: auto; }
+  .jewelry-summary .summary-card strong { font-size: clamp(16px, 4vw, 23px); line-height: 1.3; }
+  .jewelry-controls > .primary { flex: 1 1 120px; justify-content: center; }
+  .jewelry-month { flex: 1 1 220px; }
+  .jewelry-entry { flex-wrap: wrap; gap: 7px; }
+  .jewelry-entry-description { flex: 1 1 calc(100% - 60px); }
+  .jewelry-amount { text-align: left; margin-left: 49px; flex: 1 1 100px; }
+  .jewelry-row-actions { margin-left: auto; }
+  .jewelry-chart { height: 245px; }
+  .jewelry-pie { height: 225px; }
+  .jewelry-distribution-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 5px 8px; }
+  .jewelry-distribution-row small { grid-column: 2; }
+}

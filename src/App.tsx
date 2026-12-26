@@ -1,9 +1,10 @@
 import "./mobile-ui.css";
+import Jewelry from "./Jewelry";
 import { suggestBudgetMonth, readBankFile, validDate } from "./lib/bankImport";
 import type { BankOperation } from "./lib/bankImport";
 import { useEffect, useMemo, useState, useRef } from "react";
 import type { FormEvent } from "react";
-import { BarChart3, CalendarDays, ChartNoAxesCombined, CircleHelp, FileUp, LayoutDashboard, LogOut, Menu, PiggyBank, Plus, Settings, Wallet, X } from "lucide-react";
+import { BarChart3, CalendarDays, ChartNoAxesCombined, CircleHelp, FileUp, Gem, LayoutDashboard, LogOut, Menu, PiggyBank, Plus, Settings, Wallet, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie, Cell, LineChart, Line, Legend } from "recharts";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
@@ -69,6 +70,11 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [tab, setTab] = useState("Pulpit");
   const [showAdd, setShowAdd] = useState(false);
+  const [jewelryAddOpen, setJewelryAddOpen] = useState(false);
+  useEffect(() => {
+    if (tab !== "Biżuteria" || !session) setJewelryAddOpen(false);
+    if (tab === "Biżuteria") setShowAdd(false);
+  }, [tab, session?.user?.id]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [historyBasis,setHistoryBasis]=useState<"actual"|"budget">("actual");
   const [historyMonth, setHistoryMonth] = useState(() => localDate().slice(0,7));
@@ -170,6 +176,10 @@ export default function App() {
 
   function openAdd() {
     setEditingId(null); setKind("expense"); setAmount(""); setDescription(""); setCategoryId(""); setDate(localDate()); setBudgetMonth(localDate().slice(0,7)); setManualBudgetMonth(false); setShowAdd(true);
+  }
+  function openContextAdd() {
+    if (tab === "Biżuteria") setJewelryAddOpen(true);
+    else openAdd();
   }
   function openEdit(t: Tx) {
     setEditingId(t.id); setKind(t.kind); setAmount((t.amount_grosz/100).toFixed(2).replace(".",",")); setDescription(t.description ?? ""); setCategoryId(t.category_id ?? ""); setDate(t.transaction_date); setBudgetMonth((t.budget_month || t.transaction_date).slice(0,7)); setManualBudgetMonth(true); setShowAdd(true);
@@ -355,7 +365,7 @@ export default function App() {
   const effectiveLimit = (cid: string | null) => limits.find(l=>l.category_id===cid && l.period===limitMonth) ?? limits.find(l=>l.category_id===cid && l.period==="default");
   const limitExpenses = transactions.filter(t=>t.kind==="expense" && (t.budget_month || t.transaction_date).startsWith(limitMonth));
   const limitRows = [{id:null as string|null,name:"Budżet miesięczny"},...categories.filter(c=>c.kind==="expense").map(c=>({id:c.id,name:c.name}))].map(c=>({...c,limit:effectiveLimit(c.id),spent:limitExpenses.filter(t=>c.id===null||t.category_id===c.id).reduce((a,t)=>a+t.amount_grosz,0)}));
-  const nav = [{ label:"Pulpit", icon:LayoutDashboard },{ label:"Transakcje", icon:Wallet },{ label:"Oszczędności", icon:PiggyBank },{ label:"Limity", icon:Wallet },{ label:"Import", icon:FileUp },{ label:"Statystyki", icon:ChartNoAxesCombined },{ label:"Stałe opłaty", icon:CalendarDays },{ label:"Ustawienia", icon:Settings }];
+  const nav = [{ label:"Pulpit", icon:LayoutDashboard },{ label:"Transakcje", icon:Wallet },{ label:"Oszczędności", icon:PiggyBank },{ label:"Limity", icon:Wallet },{ label:"Import", icon:FileUp },{ label:"Statystyki", icon:ChartNoAxesCombined },{ label:"Stałe opłaty", icon:CalendarDays },{ label:"Biżuteria", icon:Gem },{ label:"Ustawienia", icon:Settings }];
 
   if (!isSupabaseConfigured) return <main className="center"><section className="auth-card"><h1>Domowy Budżet</h1><p>Brakuje konfiguracji Supabase. Skopiuj <code>.env.example</code> do <code>.env</code> i uzupełnij dane projektu.</p></section></main>;
   if (!authReady) return <main className="center"><p role="status">Sprawdzanie sesji…</p></main>;
@@ -377,11 +387,11 @@ export default function App() {
   return <div className="app-shell">
     <aside className={`sidebar ${mobileMenu?"open":""}`}><div className="brand"><div className="brand-icon small"><Wallet/></div><div><strong>Domowy Budżet</strong><small>Wspólne finanse</small></div><button className="icon-btn close-menu" onClick={()=>setMobileMenu(false)}><X/></button></div>
       <nav>{nav.map(item=><button key={item.label} className={`nav-item ${tab===item.label?"active":""}`} onClick={()=>{setTab(item.label);setMobileMenu(false)}}><item.icon size={19}/>{item.label}</button>)}</nav>
-      <div className="sidebar-bottom"><span className="status-dot"/> Synchronizacja z bazą aktywna <button className="nav-item" onClick={()=>supabase?.auth.signOut()}><LogOut size={18}/> Wyloguj</button></div>
+      <div className="sidebar-bottom"><span className="status-dot"/> {tab==="Biżuteria"?"Biżuteria: osobna ewidencja":"Synchronizacja z bazą aktywna"} <button className="nav-item" onClick={()=>supabase?.auth.signOut()}><LogOut size={18}/> Wyloguj</button></div>
     </aside>
     {mobileMenu&&<button className="scrim" onClick={()=>setMobileMenu(false)} aria-label="Zamknij menu"/>}
     <main className="main-content">
-      <header className="topbar"><button className="icon-btn menu-toggle" onClick={()=>setMobileMenu(true)}><Menu/></button><div><p className="eyebrow">TWOJE GOSPODARSTWO</p><h2>{tab}</h2><small className="muted" role="status">{syncStatus==="connected"?"● Synchronizacja aktywna":syncStatus==="offline"?"○ Brak połączenia":"○ Synchronizacja: ponowne łączenie"}</small></div><div className="top-actions"><span className="user-chip">{session.user.email}</span><button className="primary" onClick={openAdd}><Plus size={18}/> Dodaj wpis</button></div></header>
+      <header className="topbar"><button className="icon-btn menu-toggle" onClick={()=>setMobileMenu(true)}><Menu/></button><div><p className="eyebrow">{tab==="Biżuteria"?"EWIDENCJA BIŻUTERII":"TWOJE GOSPODARSTWO"}</p><h2>{tab}</h2>{tab!=="Biżuteria"&&<small className="muted" role="status">{syncStatus==="connected"?"● Synchronizacja aktywna":syncStatus==="offline"?"○ Brak połączenia":"○ Synchronizacja: ponowne łączenie"}</small>}</div><div className="top-actions"><span className="user-chip">{session.user.email}</span><button className="primary" aria-label={tab==="Biżuteria"?"Dodaj wpis biżuterii":"Dodaj wpis do budżetu domowego"} onClick={openContextAdd}><Plus size={18}/> Dodaj wpis</button></div></header>
       {busy&&<p role="status" className="muted">Trwa operacja…</p>}
       {message&&<div className="notice global-notice" role="alert">{message}<button onClick={()=>setMessage("")}>×</button></div>}
       {tab==="Pulpit"&&<><section className="welcome"><div><h1>Dzień dobry!</h1><p>Oto podsumowanie Waszych finansów w wybranym miesiącu.</p></div><label>Miesiąc<input type="month" value={currentMonth} onChange={e=>{if(e.target.value)setDashboardMonth(e.target.value)}}/></label></section>
@@ -404,6 +414,7 @@ export default function App() {
         <div style={{display:"flex",flexWrap:"wrap",gap:16,marginBottom:16}}><span>Przychody: <strong>{money(filteredIncome)}</strong></span><span>Wydatki: <strong>{money(filteredExpense)}</strong></span><span>Bilans: <strong>{money(filteredIncome-filteredExpense)}</strong></span></div>
         <p className="muted">Liczba pasujących wpisów: {filtered.length}</p><TransactionList authors={authors} ownId={session.user.id} items={filtered} categories={categories} onDelete={deleteTransaction} onEdit={openEdit}/>
       </section>}
+      {tab==="Biżuteria"&&<Jewelry key={householdId+"-"+session.user.id} hid={householdId} ownId={session.user.id} authors={authors} notify={setToast} addOpen={jewelryAddOpen} onCloseAdd={()=>setJewelryAddOpen(false)}/>}
       {tab==="Oszczędności"&&<SavingsAccounts key={householdId+session.user.id} hid={householdId} revision={billRevision} notify={setToast} authors={authors} ownId={session.user.id}/>}
       {tab==="Limity"&&<section className="panel">
         <h3>Limity budżetowe</h3>
@@ -464,12 +475,12 @@ export default function App() {
     <nav className="budget-mobile-nav" aria-label="Nawigacja mobilna">
       <button className={tab==="Pulpit"?"active":""} onClick={()=>{setTab("Pulpit");setMobileMenu(false)}}><LayoutDashboard size={21}/><span>Pulpit</span></button>
       <button className={tab==="Transakcje"?"active":""} onClick={()=>{setTab("Transakcje");setMobileMenu(false)}}><Wallet size={21}/><span>Historia</span></button>
-      <button className="quick-add" onClick={()=>{setMobileMenu(false);openAdd()}}><Plus size={24}/><span>Dodaj</span></button>
+      <button className="quick-add" aria-label={tab==="Biżuteria"?"Dodaj wpis biżuterii":"Dodaj wpis do budżetu domowego"} onClick={()=>{setMobileMenu(false);openContextAdd()}}><Plus size={24}/><span>Dodaj</span></button>
       <button className={tab==="Statystyki"?"active":""} onClick={()=>{setTab("Statystyki");setMobileMenu(false)}}><ChartNoAxesCombined size={21}/><span>Statystyki</span></button>
-      <button aria-expanded={mobileMenu} onClick={()=>setMobileMenu(v=>!v)}><Menu size={21}/><span>Więcej</span></button>
+      <button className={tab==="Biżuteria"?"active":""} aria-expanded={mobileMenu} onClick={()=>setMobileMenu(v=>!v)}><Menu size={21}/><span>Więcej</span></button>
     </nav>
     {toast&&<div className="budget-toast" role="status">{toast}<button aria-label="Zamknij powiadomienie" onClick={()=>setToast("")}>×</button></div>}
-    {showAdd&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowAdd(false)}}><form className="modal" role="dialog" aria-modal="true" aria-label={editingId?"Edytuj wpis":"Dodaj wpis"} onSubmit={addTransaction}><div className="modal-head"><h2>{editingId?"Edytuj wpis":"Dodaj wpis"}</h2><button type="button" className="icon-btn" onClick={()=>setShowAdd(false)}><X/></button></div><div className="segmented"><button type="button" className={kind==="expense"?"selected":""} onClick={()=>{setKind("expense");setCategoryId("")}}>Wydatek</button><button type="button" className={kind==="income"?"selected":""} onClick={()=>{setKind("income");setCategoryId("")}}>Przychód</button></div><label>Kwota (PLN)<input autoFocus inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="np. 125,50"/></label><label>Kategoria<select value={categoryId} onChange={e=>setCategoryId(e.target.value)}><option value="">Bez kategorii</option>{categories.filter(c=>c.kind===kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Opis<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="np. Zakupy spożywcze"/></label><label>Data<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label><label>Miesiąc budżetowy<input type="month" required value={budgetMonth} onChange={e=>{setManualBudgetMonth(true);setBudgetMonth(e.target.value)}}/></label><small>{manualBudgetMonth?"Zachowano wybrany miesiąc budżetowy.":"Miesiąc dobrany automatycznie na podstawie daty i kategorii."}</small>{manualBudgetMonth&&<button type="button" onClick={()=>{setBudgetMonth(suggestedBudgetMonth(date,kind,categoryId));setManualBudgetMonth(false)}}>Dobierz miesiąc automatycznie</button>}<button className="primary full" disabled={busy}>{busy?"Zapisywanie…":"Zapisz wpis"}</button></form></div>}
+    {showAdd&&tab!=="Biżuteria"&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowAdd(false)}}><form className="modal" role="dialog" aria-modal="true" aria-label={editingId?"Edytuj wpis":"Dodaj wpis"} onSubmit={addTransaction}><div className="modal-head"><h2>{editingId?"Edytuj wpis":"Dodaj wpis"}</h2><button type="button" className="icon-btn" onClick={()=>setShowAdd(false)}><X/></button></div><div className="segmented"><button type="button" className={kind==="expense"?"selected":""} onClick={()=>{setKind("expense");setCategoryId("")}}>Wydatek</button><button type="button" className={kind==="income"?"selected":""} onClick={()=>{setKind("income");setCategoryId("")}}>Przychód</button></div><label>Kwota (PLN)<input autoFocus inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="np. 125,50"/></label><label>Kategoria<select value={categoryId} onChange={e=>setCategoryId(e.target.value)}><option value="">Bez kategorii</option>{categories.filter(c=>c.kind===kind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Opis<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="np. Zakupy spożywcze"/></label><label>Data<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label><label>Miesiąc budżetowy<input type="month" required value={budgetMonth} onChange={e=>{setManualBudgetMonth(true);setBudgetMonth(e.target.value)}}/></label><small>{manualBudgetMonth?"Zachowano wybrany miesiąc budżetowy.":"Miesiąc dobrany automatycznie na podstawie daty i kategorii."}</small>{manualBudgetMonth&&<button type="button" onClick={()=>{setBudgetMonth(suggestedBudgetMonth(date,kind,categoryId));setManualBudgetMonth(false)}}>Dobierz miesiąc automatycznie</button>}<button className="primary full" disabled={busy}>{busy?"Zapisywanie…":"Zapisz wpis"}</button></form></div>}
   </div>;
 }
 
